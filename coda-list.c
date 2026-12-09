@@ -21,8 +21,9 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 
 	#define QWebsite "www.coda-c.com"
 	#define QCopyYears	"2026"
-	#define QVersion	"3.4"
+	#define QVersion	"3.6"
 
+	#define CODA_C_RAW  1
 	#include "./coda-p.h"
 
 void vi_about(bool junk);
@@ -634,8 +635,6 @@ void PList_Diag2Level(Obj list,FILE *os,int maxlevel) {
 	plistPrint1(list,os,0,maxlevel);
 	}
 
-	int FileMem_oWrite(FileMem self,pointer buf,int length);
-
 Data stdin_read() {
 
 	cleanO FileMem fff=FileMem_Open(0);
@@ -645,7 +644,7 @@ Data stdin_read() {
 		char buffer[4096];
 		int ret=file_read(stdin,buffer,sizeof(buffer));
 		if (ret<1) break;
-		FileMem_oWrite(fff,buffer,ret);
+		obj_(oWrite,fff,buffer,ret);
 		}
 
 	Data data=FileMem_ToData(fff);

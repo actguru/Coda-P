@@ -1,5 +1,5 @@
 #pragma once
-/* www.coda-c.com  coda-p.h  Version 3.4
+/* www.coda-c.com  coda-p.h  Version 3.6
 
 Copyright (C) 2026 Stephen M. Jones
 
@@ -125,26 +125,27 @@ CodaClassDef(FileMem,struct FileMem_,Root);
 	#define file_putc(os,cc)  fputc(cc,os)
 	#define file_read(is,buf,nel)  fread( buf,1,nel,is)
 	#define file_write(os,buf,nel) fwrite(buf,1,nel,os)
+	#define PLIST_MAX_NODES (1<<22)
  enum {
-	PLIST_UnsortedDict=    1,
-	PLIST_NL4Leafs=        2,
-	PLIST_AddComputer=     4,
-	PLIST_Amp38=           8,
-	PLIST_Apple=          16,
-	PLIST_NoEncoding=     32,
-	PLIST_NoDoctype   =   64,
-	PLIST_NoPVersion  =  128,
-	JSON_HTML         =1<< 8,
-	JSON_NoEscapeSlash=1<< 9,
-	PLIST_Coda_C      =1<<10,
-	PLIST_Binary      =1<<11,
-	PLIST_ObjectStream=1<<12,
-	PLIST_Json        =1<<13,
-	JSON_Pretty       =1<<14,
-	PLIST_Strict      =1<<15,
-	JSON5_NoEscLF     =1<<28,
-	BINARY_MaxComp    =1<<30,
-	BINARY_NoComp     =1<<31,
+	PLIST_UnsortedDict=1ULL<< 0,
+	PLIST_NL4Leafs    =1ULL<< 1,
+	PLIST_AddComputer =1ULL<< 2,
+	PLIST_Amp38       =1ULL<< 3,
+	PLIST_Apple       =1ULL<< 4,
+	PLIST_NoEncoding  =1ULL<< 5,
+	PLIST_NoDoctype   =1ULL<< 6,
+	PLIST_NoPVersion  =1ULL<< 7,
+	JSON_HTML         =1ULL<< 8,
+	JSON_NoEscapeSlash=1ULL<< 9,
+	PLIST_Coda_C      =1ULL<<10,
+	PLIST_Binary      =1ULL<<11,
+	PLIST_ObjectStream=1ULL<<12,
+	PLIST_Json        =1ULL<<13,
+	JSON_Pretty       =1ULL<<14,
+	PLIST_Strict      =1ULL<<15,
+	JSON5_NoEscLF     =1ULL<<28,
+	BINARY_NoComp     =1ULL<<29,
+	BINARY_MaxComp    =1ULL<<30,
 	PLIST_ITUNES= ( PLIST_UnsortedDict | PLIST_AddComputer | PLIST_Amp38 ),
 	};
 Data Array_ToData(Array array);
@@ -156,11 +157,7 @@ bool File_protocol(Obj obj);
 FileMem FileMem_Open(Data optional);
 Array FileMem_array(FileMem self);
 void FileMem_flush(FileMem self);
-int FileMem_oPutc(FileMem self,int cc);
-int $FORMAT23 FileMem_oPrintf(FileMem self,char *format,...);
 Data FileMem_ToData(FileMem self);
-int FileMem_oGetc(FileMem self);
-int FileMem_oRead(FileMem self,char *buffer,int length);
 void CList_addLeaf(char *xmltag,Obj cobj);
 int4 PList_lastLoadType(void);
 Obj PList_FromBlock(int count,pointer block,int flags);
@@ -172,6 +169,7 @@ void Plugin_register(char *proto,pointer address);
 pointer Plugin_fromProto(char *proto);
 void PList_Binary(void);
 void pointer_sort(pointer base,int nel,void *IfunVVC,void *context);
+void pointer_sort2(pointer base,int nel,void *IfunVV);
 Obj PList_BinaryLoad(int count,pointer block);
 Obj PList_BinaryWrite(Obj stream,Obj container,int flags);
 void PList_Binary(void);
@@ -188,6 +186,7 @@ Obj Json_Load(char *file,int flags);
 	#define codaInfo(...) CODA_Zx(CodaInfoValue,ToInfo,__VA_ARGS__)
 	#define codaValue(...) CODA_Zx(CodaEqualsValue,ToContainer,__VA_ARGS__)
 void Array_sort(Array array,void *IcmpfunVVC,void *context);
+void Array_sort2(Array array,void *IcmpfunVV);
 int cc_count(char c,char *str);
 Array Char_Split(char* string,char* delimiter);
 char* cs_cap(char *str);
