@@ -1,5 +1,5 @@
 #pragma once
-/* www.coda-c.com  coda-p.h  Version 3.6
+/* www.coda-c.com  coda-p.h  Version 4.1
 
 Copyright (C) 2026 Stephen M. Jones
 
@@ -22,6 +22,78 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 
 	#include <coda-c.h>
 
+	#include <stdarg.h>
+	#include <stddef.h>
+
+	typedef unsigned long long uhuge;
+
+enum {
+	PLIST_Coda_C       = 1ULL<< 0,
+	PLIST_Apple        = 1ULL<< 1,
+	PLIST_Binary       = 1ULL<< 2,
+	PLIST_Json         = 1ULL<< 3,
+	PLIST_FORMATS      = 0xFFFFULL,
+
+	PLIST_Strict       = 1ULL<<16,
+	PLIST_NoTrailing   = 1ULL<<17,
+	PLIST_UnsortedDict = 1ULL<<18,
+	JSON_Pretty        = 1ULL<<19,
+	PLIST_Stricter     = ( PLIST_Strict | PLIST_NoTrailing ),
+	PLIST_COMMON       = 0xFFULL<<16,
+
+	PLIST_NL4Leafs     = 1ULL<<24,
+	PLIST_AddComputer  = 1ULL<<25,
+	PLIST_Amp38        = 1ULL<<26,
+	PLIST_NoEncoding   = 1ULL<<27,
+	PLIST_NoDoctype    = 1ULL<<28,
+	PLIST_NoPVersion   = 1ULL<<29,
+	PLIST_XMLOPTS      = 0xFFULL<<24,
+
+	JSON_HTML          = 1ULL<<32,
+	JSON_NoEscapeSlash = 1ULL<<33,
+	JSON5_NoEscLF      = 1ULL<<34,
+	PLIST_JSONOPTS     = 0xFFULL<<32,
+
+	BINARY_NoComp      = 1ULL<<40,
+	BINARY_MaxComp     = 1ULL<<41,
+	PLIST_BINOPTS      = 0xFULL<<40,
+
+	PLIST_ObjectStream = 1ULL<<44,
+	PLIST_OTHEROPTS    = 0x7FULL<<44,
+
+	PLIST_ChunkShift   = 51,
+	PLIST_ChunkMask    = 0xFFFULL<<51,
+
+	PLIST_ITUNES       = ( PLIST_UnsortedDict | PLIST_AddComputer | PLIST_Amp38 ),
+
+	PLIST_KNOWN        = ( PLIST_Coda_C | PLIST_Apple | PLIST_Binary | PLIST_Json
+	                     | PLIST_Strict | PLIST_NoTrailing | PLIST_UnsortedDict | JSON_Pretty
+	                     | PLIST_NL4Leafs | PLIST_AddComputer | PLIST_Amp38
+	                     | PLIST_NoEncoding | PLIST_NoDoctype | PLIST_NoPVersion
+	                     | JSON_HTML | JSON_NoEscapeSlash | JSON5_NoEscLF
+	                     | BINARY_NoComp | BINARY_MaxComp
+	                     | PLIST_ObjectStream
+	                     | PLIST_ChunkMask ),
+	};
+
+#define PList_chunk_set(n)   ((uhuge)((n)&0xFFF)<<PLIST_ChunkShift)
+#define PList_chunk(f)       ((int)(((uhuge)(f)>>PLIST_ChunkShift)&0xFFF))
+
+#define PList_formats(f)     ((uhuge)(f)&PLIST_FORMATS)
+#define PList_oneFormat(f)   ( PList_formats(f) && !(PList_formats(f)&(PList_formats(f)-1)) )
+#define PList_hasReserved(f) ( ((uhuge)(f)&~(uhuge)PLIST_KNOWN)!=0 )
+
+#ifndef PLIST_NO_STATIC_ASSERTS
+	_Static_assert(PLIST_COMMON   == (0xFFULL<<16),"common group");
+	_Static_assert((PLIST_FORMATS & PLIST_COMMON)==0,"groups overlap");
+	_Static_assert(((PLIST_COMMON|PLIST_XMLOPTS|PLIST_JSONOPTS|PLIST_BINOPTS|
+		PLIST_OTHEROPTS|PLIST_ChunkMask|PLIST_FORMATS) & (1ULL<<63))==0,"bit 63 must stay unused");
+	_Static_assert((PLIST_XMLOPTS & PLIST_JSONOPTS)==0 && (PLIST_JSONOPTS & PLIST_BINOPTS)==0 &&
+		(PLIST_BINOPTS & PLIST_OTHEROPTS)==0 && (PLIST_OTHEROPTS & PLIST_ChunkMask)==0,"groups overlap");
+	_Static_assert((PLIST_KNOWN & ~(PLIST_FORMATS|PLIST_COMMON|PLIST_XMLOPTS|PLIST_JSONOPTS|
+		PLIST_BINOPTS|PLIST_OTHEROPTS|PLIST_ChunkMask))==0, "a known flag lies outside its group");
+#endif
+
 CodaClassDef(Bool,_Bool,Root);
 CodaClassDef(Data,void,Root);
 CodaClassDef(DateString,char,Char);
@@ -32,8 +104,6 @@ CodaClassDef(Int4,int4,Root);
 CodaClassDef(Real,double,Root);
 CodaClassDef(Short,short,Root);
 	#define Bool_count Root_get_count
-	#define cc_inString(c,str) ((-1)!=cc_pos(c,str))
-	#define cs_inString(key,str) ((-1)!=cs_pos(key,str))
 	#define Data_count Root_get_count
  #define Float_count Root_get_count
 	#define Huge_count Root_get_count
@@ -42,28 +112,9 @@ CodaClassDef(Short,short,Root);
 	#define OAbort(...) return(Error_F(__VA_ARGS__))
 	#define Real_count Root_get_count
 	#define Short_count Root_get_count
-extern char Data_base64s[];
 int Data_base64decode(char *dp,int dlen,char *sp,int slen);
 int Data_base64encode(char *dp,int dlen,char *sp,int slen,int addpad);
 Bool Bool_Value(bool value);
-bool cc_isCap(int c);
-bool cc_isLow(int c);
-bool cc_isAlpha(int c);
-bool cc_is09(int c);
-bool cc_isWhite(int c);
-int cc_toCap(int c);
-int cc_toLow(int c);
-int cc_pos(char c,const char *str);
-int cc_posCap(char c,const char *str);
-int cc_revPos(char c,const char *str);
-bool cs_prefix(const char *key,const char *str);
-bool cs_prefixCap(const char *key,const char *str);
-void cs_copy(char *dest,const char *sour);
-bool cs_exactCap(const char *str1,const char *str2);
-int cs_pos(const char *key,const char *str);
-int cs_posCap(const char *key,const char *str);
-int4 cs_toInt4(const char *string);
-double cs_toReal(const char *string);
 Data Data_NewBlock(Data self,int count,pointer address);
 DateString DateString_Value(char *string);
 DateString DateString_FromGmtime(struct_tm *when);
@@ -89,6 +140,66 @@ Real Real_NewBlock(Real self,int count,pointer address);
 Short Short_Value(short value);
 Short Short_NewBlock(Short self,int count,pointer address);
 int Short_length(Short self);
+	extern ConstChar sig_oPrintf;
+	extern ConstChar sig_oWrite;
+	extern ConstChar sig_oPutc;
+	extern ConstChar sig_oGetc;
+	extern ConstChar sig_oRead;
+	extern ConstChar sig_oTell;
+CodaClassDef(FileMem,struct FileMem_,Root);
+	typedef int  $FORMAT23 OSig(oPrintf)(Obj obj,char *format,...) ;
+	typedef int  OSig(oWrite)(Obj obj,pointer buffer,int length) ;
+	typedef int  OSig(oPutc)(Obj obj,int cc) ;
+	typedef int  OSig(oGetc)(Obj obj) ;
+	typedef int  OSig(oRead)(Obj obj,pointer buffer,int length) ;
+	typedef huge OSig(oTell)(Obj obj) ;
+Data Array_ToData(Array array);
+Data Data_FromFile(char *path);
+bool File_protocol(Obj obj);
+FileMem FileMem_Open(Data optional);
+Array FileMem_array(FileMem self);
+void FileMem_flush(FileMem self);
+Data FileMem_ToData(FileMem self);
+void CList_addLeaf(char *xmltag,Obj cobj);
+huge PList_lastLoadType(void);
+void PList_set_lastLoadType(huge flag);
+Obj PList_FromBlock(int count,pointer block,uhuge flags);
+Obj PList_toStream(Obj stream,Obj container,uhuge flags);
+void pointer_sort(pointer base,int nel,void *IfunVVC,void *context);
+void pointer_sort2(pointer base,int nel,void *IfunVV);
+Obj ABin_FromBlock(int count,pointer block,uhuge flags);
+Obj ABin_toStream(Obj stream,Obj container,uhuge flags);
+Obj Json_FromBlock(int count,pointer block,uhuge flags);
+Obj Json_toStream(Obj stream,Obj container,uhuge flags);
+Obj CodaP_saver(char *file,Obj container,uhuge flags,Obj (*toStream)(Obj stream,Obj container,uhuge flags));
+Obj ABin_save(char *file,Obj cntr,uhuge flags);
+Obj PList_save(char *file,Obj cntr,uhuge flags);
+Obj Json_save(char *file,Obj cntr,uhuge flags);
+Obj CodaP_toStream(Obj stream,Obj container,uhuge flags);
+Obj CodaP_save(char *file,Obj cntr,uhuge flags);
+Obj CodaP_Loader(char *file,uhuge flags,Obj (*FromBlock)(int count,pointer block,uhuge flags));
+Obj PList_Load(char *file,uhuge flags);
+Obj Json_Load(char *file,uhuge flags);
+Obj ABin_Load(char *file,uhuge flags);
+Obj CodaP_FromBlock(int count,pointer block,uhuge flags);
+Obj CodaP_Load(char *file,uhuge flags);
+	#define defer_call(fun,ptr) $CLEANUP(defer_call_cleanup) \
+		pointer OBind1_2M(defer_,__LINE__)[2]={fun,ptr}; \
+		defer_NOP(OBind1_2M(defer_,__LINE__))
+	#define codaInfo(...) CODA_Zx(CodaInfoValue,ToInfo,__VA_ARGS__)
+	#define codaValue(...) CODA_Zx(CodaEqualsValue,ToContainer,__VA_ARGS__)
+void Array_sort(Array array,void *IcmpfunVVC,void *context);
+void Array_sort2(Array array,void *IcmpfunVV);
+Array Char_Split(char* string,char* delimiter);
+void defer_call_cleanup(void *vp);
+void defer_NOP(void *vp);
+Array file_Folder(char *path);
+int file_getCs(FILE *f,char *s,int mx);
+Char ToInfo(Obj obj);
+void CodaInfoValue(char *var,Char $CONSUMED value);
+void CodaEqualsValue(char *var,Char $CONSUMED value);
+
+#if CODA_C_RAW
 	typedef pointer (*UcEncoder)(pointer ptr,int4 value,pointer context);
 int u2_codes(pointer u2str);
 int u2_count(pointer u2str,int codes);
@@ -107,88 +218,33 @@ Char u2_ToUc(pointer u2str,int countOrNeg1,int *faults);
 Int4 u2_ToU4(pointer u2fstr,int countOrNeg1,int *faults);
 Char u4_ToUc(pointer u4str,int countOrNeg1,int *faults);
 Short u4_ToU2(pointer u4str,int countOrNeg1,int *faults);
-	extern ConstChar sig_oPrintf;
-	extern ConstChar sig_oWrite;
-	extern ConstChar sig_oPutc;
-	extern ConstChar sig_oGetc;
-	extern ConstChar sig_oRead;
-	extern ConstChar sig_oTell;
-CodaClassDef(FileMem,struct FileMem_,Root);
-	typedef int  $FORMAT23 OSig(oPrintf)(Obj obj,char *format,...) ;
-	typedef int  OSig(oWrite)(Obj obj,pointer buffer,int length) ;
-	typedef int  OSig(oPutc)(Obj obj,int cc) ;
-	typedef int  OSig(oGetc)(Obj obj) ;
-	typedef int  OSig(oRead)(Obj obj,pointer buffer,int length) ;
-	typedef huge OSig(oTell)(Obj obj) ;
+	#define cc_inString(c,str) ((-1)!=cc_pos(c,str))
+	#define cs_inString(key,str) ((-1)!=cs_pos(key,str))
+	#define cs_sort strcmp
 	#define file_lsType(path) file_typeCode(path,1)
 	#define file_type(path)   file_typeCode(path,0)
 	#define file_putc(os,cc)  fputc(cc,os)
 	#define file_read(is,buf,nel)  fread( buf,1,nel,is)
 	#define file_write(os,buf,nel) fwrite(buf,1,nel,os)
-	#define PLIST_MAX_NODES (1<<22)
- enum {
-	PLIST_UnsortedDict=1ULL<< 0,
-	PLIST_NL4Leafs    =1ULL<< 1,
-	PLIST_AddComputer =1ULL<< 2,
-	PLIST_Amp38       =1ULL<< 3,
-	PLIST_Apple       =1ULL<< 4,
-	PLIST_NoEncoding  =1ULL<< 5,
-	PLIST_NoDoctype   =1ULL<< 6,
-	PLIST_NoPVersion  =1ULL<< 7,
-	JSON_HTML         =1ULL<< 8,
-	JSON_NoEscapeSlash=1ULL<< 9,
-	PLIST_Coda_C      =1ULL<<10,
-	PLIST_Binary      =1ULL<<11,
-	PLIST_ObjectStream=1ULL<<12,
-	PLIST_Json        =1ULL<<13,
-	JSON_Pretty       =1ULL<<14,
-	PLIST_Strict      =1ULL<<15,
-	JSON5_NoEscLF     =1ULL<<28,
-	BINARY_NoComp     =1ULL<<29,
-	BINARY_MaxComp    =1ULL<<30,
-	PLIST_ITUNES= ( PLIST_UnsortedDict | PLIST_AddComputer | PLIST_Amp38 ),
-	};
-Data Array_ToData(Array array);
-Data Data_FromFile(char *path);
-huge file_size(char *path);
-huge file_time(char *path);
-int file_typeCode(char *path,bool reportlinks);
-bool File_protocol(Obj obj);
-FileMem FileMem_Open(Data optional);
-Array FileMem_array(FileMem self);
-void FileMem_flush(FileMem self);
-Data FileMem_ToData(FileMem self);
-void CList_addLeaf(char *xmltag,Obj cobj);
-int4 PList_lastLoadType(void);
-Obj PList_FromBlock(int count,pointer block,int flags);
-Obj PList_toStream(Obj stream,Obj container,int flags);
-Obj PList_save(char *file,Obj container,int flags);
-Obj PList_Load(char *file,int flags);
-CDictionary Plugin_dictionary(void);
-void Plugin_register(char *proto,pointer address);
-pointer Plugin_fromProto(char *proto);
-void PList_Binary(void);
-void pointer_sort(pointer base,int nel,void *IfunVVC,void *context);
-void pointer_sort2(pointer base,int nel,void *IfunVV);
-Obj PList_BinaryLoad(int count,pointer block);
-Obj PList_BinaryWrite(Obj stream,Obj container,int flags);
-void PList_Binary(void);
-	enum { UTF8max=0x10FFFF, };
-int4 Json_lastLoadType(void);
-Obj Json_FromBlock(int count,pointer block,int flags);
-Obj Json_toStream(Obj stream,Obj container,int flags);
-Obj Json_save(char *file,Obj container,int flags);
-Obj Json_Load(char *file,int flags);
-	#define cs_sort strcmp
-	#define defer_call(fun,ptr) $CLEANUP(defer_call_cleanup) \
-		pointer OBind1_2M(defer_,__LINE__)[2]={fun,ptr}; \
-		defer_NOP(OBind1_2M(defer_,__LINE__))
-	#define codaInfo(...) CODA_Zx(CodaInfoValue,ToInfo,__VA_ARGS__)
-	#define codaValue(...) CODA_Zx(CodaEqualsValue,ToContainer,__VA_ARGS__)
-void Array_sort(Array array,void *IcmpfunVVC,void *context);
-void Array_sort2(Array array,void *IcmpfunVV);
+bool cc_isCap(int c);
+bool cc_isLow(int c);
+bool cc_isAlpha(int c);
+bool cc_is09(int c);
+bool cc_isWhite(int c);
+int cc_toCap(int c);
+int cc_toLow(int c);
+int cc_pos(char c,const char *str);
+int cc_posCap(char c,const char *str);
+int cc_revPos(char c,const char *str);
 int cc_count(char c,char *str);
-Array Char_Split(char* string,char* delimiter);
+bool cs_prefix(const char *key,const char *str);
+bool cs_prefixCap(const char *key,const char *str);
+void cs_copy(char *dest,const char *sour);
+bool cs_exactCap(const char *str1,const char *str2);
+int cs_pos(const char *key,const char *str);
+int cs_posCap(const char *key,const char *str);
+int4 cs_toInt4(const char *string);
+double cs_toReal(const char *string);
 char* cs_cap(char *str);
 char* cs_low(char *str);
 void cs_ccChange(char *str,char f,char t);
@@ -200,16 +256,8 @@ bool cs_suffixCap(const char *key,const char *str);
 void cs_rightTrim(char *str);
 void cs_leftTrim(char *str);
 void cs_trim(char *str);
-void defer_call_cleanup(void *vp);
-void defer_NOP(void *vp);
-Array file_Folder(char *path);
-int file_getCs(FILE *f,char *s,int mx);
-Char ToInfo(Obj obj);
-void CodaInfoValue(char *var,Char $CONSUMED value);
-void CodaEqualsValue(char *var,Char $CONSUMED value);
-
-	#include <stdarg.h>
-	#include <stddef.h>
-
-	enum { MAX_PLEVEL=100 };
+huge file_size(char *path);
+huge file_time(char *path);
+int file_typeCode(char *path,bool reportlinks);
+#endif
 

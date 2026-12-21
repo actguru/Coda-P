@@ -10,8 +10,8 @@ The table below outlines which versions of the project currently receive securit
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 3.3.x   | :white_check_mark: |
-| < 3.3   | :x:                |
+| 4.1.x   | :white_check_mark: |
+| < 4.1   | :x:                |
 
 ## Reporting a Vulnerability
 
@@ -21,11 +21,3 @@ Public issues immediately expose the exploit to malicious actors before a patch 
 ### How to Report
 
 Please email your report to **support@actmac.com**.
-<!--
-Please use one of the following methods to report a vulnerability securely:
-
-1. **GitHub Private Vulnerability Reporting (Preferred):** 
-   Navigate to the **Security** tab of this repository on GitHub, click **Vulnerability reporting**, and select **Report a vulnerability** to submit a private report.
-2. **Email:** 
-   If you cannot use GitHub's interface, please email your report to **support@actmac.com**. 
--->

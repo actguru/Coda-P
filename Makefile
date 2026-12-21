@@ -1,8 +1,8 @@
 # Apple, Linux, Windows (has install issues) # 09/20/2026
 
-VERSION = 3.6
-MAJOR   = 3
-COMPAT  = 3.6
+VERSION = 4.1
+MAJOR   = 4
+COMPAT  = 4.1
 
 LIBS = -lcoda-c
 
@@ -87,8 +87,6 @@ LIB := lib
 endif
 
 install: $(ARCHIVE) $(HEADER) $(UTIL) $(MANFILE)
-	@echo "Stopping before install for testing..."
-	@exit 1
 	$(MKDIR)              $(DESTDIR)$(PREFIX)/$(LIB)/
 	$(INSTALL) $(ARCHIVE) $(DESTDIR)$(PREFIX)/$(LIB)/
 	$(MKDIR)              $(DESTDIR)$(PREFIX)/include/

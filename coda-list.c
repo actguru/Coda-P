@@ -21,7 +21,7 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 
 	#define QWebsite "www.coda-c.com"
 	#define QCopyYears	"2026"
-	#define QVersion	"3.6"
+	#define QVersion	"4.1"
 
 	#define CODA_C_RAW  1
 	#include "./coda-p.h"
@@ -36,6 +36,8 @@ Char obj_ToString(Obj obj);
 Char obj_FromString(Obj obj,char *string);
 void PList_Diag2Level(Obj list,FILE *os,int maxlevel);
 Data stdin_read(void);
+
+	typedef unsigned long long uhuge;
 
 void vi_about(bool junk) {
 	Msg_("About: coda-list (Version %s)",QVersion);
@@ -143,9 +145,9 @@ void abouto() {
 	typedef struct Self_ {
 		Obj  plist;
 		Char filename;
-		int  filemode;
-		int  savemode;
-		int  datamode;
+		huge  filemode;
+		huge  savemode;
+		huge  datamode;
 		int  display;
 		int  verbose;
 		int  nwrites;
@@ -163,23 +165,25 @@ void abouto() {
 		_ datamode=72;
 		}
 
-	static int outflags(Self self) {
-		return( ((_ filemode|_ savemode)&0xF000FFFF) | ((_ datamode<<16)&0x0FFF0000) );
+	static huge outflags(Self self) {
+		return( ((_ filemode|_ savemode)&(~PLIST_ChunkMask)) | PList_chunk_set(_ datamode) );
 		}
+
+	#define inflags(self) ( outflags(self) & ~PLIST_FORMATS )
 
 	static void fini(Self self) {
 		if (_ display==2) _ display=(_ nwrites?0:1);
 		if (_ display) {
 			if (_ display==3) {
-				if (!Json_toStream(stdout,_ plist,PLIST_Apple|PLIST_NoEncoding|PLIST_NoDoctype))
+				if (!CodaP_toStream(stdout,_ plist,PLIST_Apple|PLIST_NoEncoding|PLIST_NoDoctype))
 					Quit_("Error: %s",OError());
 				}
 			ei (_ display==4) {
-				if (!Json_toStream(stdout,_ plist,PLIST_Json|JSON_Pretty|JSON_NoEscapeSlash))
+				if (!CodaP_toStream(stdout,_ plist,PLIST_Json|JSON_Pretty|JSON_NoEscapeSlash))
 					Quit_("Error: %s",OError());
 				}
 			ei (_ display==5) {
-				if (!Json_toStream(stdout,_ plist,PLIST_Coda_C|PLIST_NoEncoding|PLIST_NoDoctype))
+				if (!CodaP_toStream(stdout,_ plist,PLIST_Coda_C|PLIST_NoEncoding|PLIST_NoDoctype))
 					Quit_("Error: %s",OError());
 				}
 			else PList_Diag2Level(_ plist,stdout,_ printlevel);
@@ -187,13 +191,14 @@ void abouto() {
 		}
 
 	static void testplist(Self self) {
-		int modea[]={ PLIST_Coda_C, PLIST_Apple, PLIST_Binary, PLIST_Json, 0 };
+		huge modea[]={ PLIST_Coda_C, PLIST_Apple, PLIST_Binary, PLIST_Json, 0 };
 		Char modes[]={"Coda-C XML", "Apple XML", "Apple Binary", "JSON", 0 };
 		for(int j=0;j<4;++j) {
 			printf("Testing %12.12s: ",modes[j]);
 			cleanO FileMem sink=FileMem_Open(0);
 			if (!sink) Quit_("%s; FileMem_Open(0) Error?",__func__);
-			if (!Json_toStream(sink,_ plist,PLIST_ObjectStream | modea[j] | (PLIST_Strict & outflags(self)) ))
+			if (!CodaP_toStream(sink,_ plist,PLIST_ObjectStream | modea[j] |
+					(PLIST_Stricter & outflags(self)) ))
 				 printf("%s\n",OError());
 			else printf("*** OK ***\n");
 			}
@@ -211,12 +216,12 @@ void abouto() {
 			if (file) {
 				if (!*file) Quit_("%s; no filename?",__func__);
 				if (_ verbose) Msg_("Saving.: %s",file);
-				if (!Json_save(file,_ plist,outflags(self)))
+				if (!CodaP_save(file,_ plist,outflags(self)))
 					Quit_("*** can't save file(%s) [%s].",file,OError());
 				}
 			  else {
 				if (_ verbose) Msg_("Saving.: %s","<stdout>");
-				if (!Json_toStream(stdout,_ plist,outflags(self)))
+				if (!CodaP_toStream(stdout,_ plist,outflags(self)))
 					Quit_("*** failed write to stdout [%s].",OError());
 				}
 			}
@@ -228,7 +233,7 @@ void abouto() {
 
 	static void loadfile(Self self,char *file) {
 		if (_ verbose) Msg_("Loading: %s",file);
-		freeO(_ plist);    _ plist=Json_Load(file,outflags(self));
+		freeO(_ plist);    _ plist=CodaP_Load(file,inflags(self));
 		if (!_ plist) Quit_("*** can't load file(%s) [%s].",file,OError());
 						   _ filemode=PList_lastLoadType();
 		freeO(_ filename); _ filename=Char_Value(file);
@@ -239,14 +244,13 @@ void abouto() {
 			if (_ verbose) Msg_("Loading: %s","<stdin>");
 			_ stdinData=stdin_read();
 			}
-		freeO(_ plist); _ plist=Json_FromBlock(sizeO(_ stdinData),_ stdinData,outflags(self));
+		freeO(_ plist); _ plist=CodaP_FromBlock(sizeO(_ stdinData),_ stdinData,inflags(self));
 		if (!_ plist) Quit_("*** can't load file(%s) [%s].","<stdin>",OError());
-		                   _ filemode=Json_lastLoadType();
+		                   _ filemode=PList_lastLoadType();
 		freeO(_ filename); _ filename=Os("stdin.clist");
 		}
 
  int main(int argc,char **args) {
-	PList_Binary();
 	if (argc==1) { about(); return(0); }
 
 	Self self=alocS(sizeat(Self));
@@ -306,7 +310,7 @@ void abouto() {
 		ei (cs_prefix("-w:",arg)) writeplist(self,arg+3);
 		ei (cs_prefix("-f:",arg)) { freeO(_ filename); _ filename=Char_Value(arg+3); }
 		ei (cs_prefix("-i",arg))  {
-			printf(">>> file: %s, top: %s, mode: 0x%08x\n",_ filename,kindO(_ plist),outflags(self));
+			printf(">>> file: %s, top: %s, mode: 0x%16llx\n",_ filename,kindO(_ plist),(uhuge)outflags(self));
 			}
 
 		ei (cs_exact("-d",arg))  _ display=0;
@@ -417,7 +421,7 @@ void abouto() {
 			cleanO Char file=Char_Value(str);
 			int pos=cc_pos(':',file); char *cp=0;
 				if (pos!=EOF) { file[pos]=0; cp=file+pos+1; }
-			cleanO Obj pl2=Json_Load(file,outflags(self));
+			cleanO Obj pl2=CodaP_Load(file,inflags(self));
 			if (!pl2) Quit_("*** can't load secondary file(%s) [%s].",file,OError());
 			if (!cp) obj=keepO(pl2);
 			  else {
@@ -432,7 +436,7 @@ void abouto() {
 			keepO(obj);
 			}
 		else {
-			obj=Json_FromBlock(cs_length(str),str,outflags(self));
+			obj=CodaP_FromBlock(cs_length(str),str,inflags(self));
 			if (!obj) Quit_("*** unknown object(%s) Error: %s",str,OError());
 			}
 		return(obj);

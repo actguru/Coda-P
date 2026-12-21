@@ -20,15 +20,32 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 */
 	#define QWebsite "www.coda-c.com"
 	#define QCopyYears	"2026"
-	#define QVersion	"3.6"
+	#define QVersion	"4.1"
 
 	#define _GNU_SOURCE 1
 
 	#define CODA_C_RAW 1
 	#include "./coda-p.h"
 
-	typedef unsigned long long uhuge;
 	typedef unsigned char      uchar;
+	typedef unsigned short     ushort;
+	typedef unsigned int       uint;
+
+	#define BOMx3 "\xEF\xBB\xBF"
+
+	#define PList_fmtBad(flags,allowed)       ( ((flags)&PLIST_FORMATS&~(allowed))!=0 )
+	#define PList_knownFmtBad(flags,allowed)  ( ((flags)&~PLIST_KNOWN) || PList_fmtBad(flags,allowed))
+
+	#define PLIST_MAX_NODES (1<<20)
+
+	#define hasFlag(bitflag) (self->flags & (bitflag))
+	#define hasFlag2(bitflag) (     flags & (bitflag))
+
+	#define PLIST_MAX_SHARE 60000
+
+	enum { UTF8max=0x10FFFF, };
+
+	enum { MAX_PLEVEL=100 };
 
 Obj CLIst_leafToClass(char *xmltag);
 bool CList_leafClass(Obj obj);
@@ -37,7 +54,8 @@ Obj PLIst_leafToClass(char *xmlkind,bool apple);
 bool PList_leafClass(Obj obj,bool apple);
 bool PList_stringDecode(char *string,int *errPos);
 char* PList_stringEncode(int bufsize,char *buffer,char *a,Char *extra,bool amp38);
-Obj Unique_obj(Obj uniquer,Obj obj,bool *isadup,int flags);
+Obj Unique_obj(Obj uniquer,Obj obj,bool *isadup,uhuge flags);
+int white_comm_skip(int pos,int count,pointer block,bool skipcomm);
 
 char Data_base64s[]=
 	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -73,7 +91,7 @@ int Data_base64encode(char *dp,int dlen,char *sp,int slen,int addpad) {
 		px=ix;
 		}
 	ix=0;
-		if (out+(addpad?2:0)>=dlen)				return(-2);
+		if (j%3 && out+(addpad?2:0)>=dlen)		return(-2);
 		switch(j%3) {
 			case 1:  dp[out++]=base64s[((px<<4)&0x30)|((ix>>4)&0x0f)];
 					 if (addpad) dp[out++]='=';
@@ -117,81 +135,6 @@ method$(Char,ToStringSub,$UNUSED int index) { return Bool_ToString(self); }
 
 $boot(StephenMJones) { CodaSig(FromString); CodaSig(ToString); }
 #undef class
-
-bool cc_isCap(int c)   { return( c>='A' && c<= 'Z' ); }
-bool cc_isLow(int c)   { return( c>='a' && c<= 'z' ); }
-bool cc_isAlpha(int c) { return( cc_isLow(c) || cc_isCap(c) ); }
-bool cc_is09(int c)    { return( c>='0' && c<= '9' ); }
-bool cc_isWhite(int c) { return cc_inString(c," \t\n\r\f"); }
-
-int cc_toCap(int c)   { return( c>='a' && c<='z' ? c-32 : c); }
-int cc_toLow(int c)   { return( c>='A' && c<='Z' ? c+32 : c); }
-
-int cc_pos(char c,const char *str) {
-	for(const char *cp=str;*cp;++cp) if (*cp==c) return(cp-str);
-	return(EOF);
-	}
-
-int cc_posCap(char c,const char *str)  {
-	c=cc_toCap(c);
-	for(const char *cp=str;*cp;++cp) if (cc_toCap(*cp)==c) return(cp-str);
-	return(EOF);
-	}
-
-int cc_revPos(char c,const char *str) {
-	const char *cp=str+cs_length(str);
-	while(--cp>=str) if (*cp==c) break;
-	return(cp-str);
-	}
-
-bool cs_prefix(const char *key,const char *str) {
-	while(*key) if (*key++ != *str++)	return(0);
-	return(1);
-	}
-
-bool cs_prefixCap(const char *key,const char *str) {
-	while(*key) if (cc_toCap(*key++)!=cc_toCap(*str++))	return(0);
-	return(1);
-	}
-
-void cs_copy(char *dest,const char *sour) {
-	int cc; while(1) { cc=(*sour++); if (!cc) break; (*dest++)=cc; }
-	*dest=0;
-	}
-
-bool cs_exactCap(const char *str1,const char *str2) {
-	while(*str1) if (cc_toCap(*str1++)!=cc_toCap(*str2++))	return(0);
-	return(*str2==0);
-	}
-
-int cs_pos(const char *key,const char *str) {
-	int pos=0,j,c; if (!*key) return(EOF);
-	c= *key++; if (!*key) return cc_pos(c,str);
-	while(1) {
-		if (!(j=cc_pos(c,str)+1)) return(EOF);
-		str+=j; pos+=j;
-		if (cs_prefix(key,str)) return(--pos);
-		}
-	}
-
-int cs_posCap(const char *key,const char *str) {
-	int pos=0,j,cc; if (!*key) return(EOF);
-	cc= *key++; if (!*key) return cc_posCap(cc,str);
-	while(1) {
-		if (!(j=cc_posCap(cc,str)+1)) return(EOF);
-		str+=j; pos+=j;
-		if (cs_prefixCap(key,str)) return(--pos);
-		}
-	}
-
-int4 cs_toInt4(const char *string) {
-	return strtol(string,0,10);
-	}
-
-double cs_toReal(const char *string) {
-	return strtod(string,0);
-	}
-
 #define class Data
 CodaClassZeros(dtor,itor,kize,etor,ekeep); CodaClass_Zerok();
 CodaClass(Data,void,Root);
@@ -223,6 +166,7 @@ Char $(ToString) {
 
 	Char str=newOC(Char,maxstr);
 	int nullat=Data_base64encode(str,maxstr-6,self,len,1);
+	if (nullat<0) { freeO(str); OAbort("%s; base64 encode overflow.",__func__); }
 	str[nullat]=0;
 	return(str);
 	}
@@ -374,7 +318,6 @@ $boot(StephenMJones) { CodaSig(NewBlock); CodaSig(FromString); CodaSig(ToString)
 #undef class
 
 	#include <errno.h>
-	typedef unsigned long long uhuge;
 
 Char Huge2_ToString(Huge self) {
 	if (Huge_count(self)!=2) return Char_F("%lld",*self);
@@ -690,11 +633,16 @@ int uc_scan(char *ustr,int lenOrNeg1,int codes,int *counter,int *faults) {
 	int haslimit=(codes>=0);
 	codes&=0x7FFFFFFF;
 	int len,extra=0,utfch=0,fault=0;
+	int lo=0x80,hi=0xBF,first=0;
 	for(len=0;1;++len) {
 		if (lenOrNeg1>=0 && len>=lenOrNeg1) break;
 		int cc=str[len]; if (lenOrNeg1<0 && !cc) break;
 		int oldutflen=utfch;
 		if (0x80==(cc&0xC0)) {
+			if (first) {
+				first=0;
+				if (cc<lo || cc>hi) { extra=0; ++fault; }
+				}
 			if (extra==1) { extra=0; ++utfch; }
 			ei (extra>0)  --extra;
 			else       	  ++fault;
@@ -703,10 +651,12 @@ int uc_scan(char *ustr,int lenOrNeg1,int codes,int *counter,int *faults) {
 			if (extra)  { extra=0; ++fault;
 				if (utfch+fault>codes) { --fault; break; }
 				}
+			lo=0x80; hi=0xBF; first=0;
 			if (0x00==(cc&0x80)) { ++utfch; }
-			ei (0xC0==(cc&0xE0)) { extra=1; }
-			ei (0xE0==(cc&0xF0)) { extra=2; }
-			ei (0xF0==(cc&0xF8)) { extra=3; }
+			ei (cc<0xC2)         { ++fault; }
+			ei (cc<0xE0)         { extra=1; first=1; }
+			ei (cc<0xF0)         { extra=2; first=1; if (cc==0xE0) lo=0xA0; ei (cc==0xED) hi=0x9F; }
+			ei (cc<0xF5)         { extra=3; first=1; if (cc==0xF0) lo=0x90; ei (cc==0xF4) hi=0x8F; }
 			else 				 { ++fault; }
 			}
 		if (haslimit) {
@@ -761,27 +711,34 @@ Obj uN_Convert(int isizeN,UcEncoder encoder,pointer context,pointer uNstr, int c
 	cleanO Char temp=(buffer?0:newOC(Char,maxBytes));
 	if (!buffer) buffer=temp;
 	char* cp=buffer; int fault=0,value=0;
+	const int REPL=0xFFFD;
 	if (isizeN==1) {
-		int extra=0;
+		int extra=0,total=0;
 		for(int len=0;len<countOrNeg1;++len) {
 			int cc=((unsigned char*)uNstr)[len];
 			if (0x80==(cc&0xC0)) {
 				if (extra) { --extra;
 					value=(value<<6)|(cc&0x3F);
-					if (extra==0) { cp=encoder(cp,value,context); }
+					if (extra==0) {
+						int minv= total==2 ? 0x80 : total==3 ? 0x800 : 0x10000;
+						if (value<minv || value>UTF8max || (value>=0xD800 && value<=0xDFFF)) {
+							++fault; value=REPL; }
+						cp=encoder(cp,value,context);
+						}
 					}
-				else { ++fault; cp=encoder(cp,cc,context); }
+				else { ++fault; cp=encoder(cp,REPL,context); }
 				}
 			else {
-				if (extra) { ++fault; cp=encoder(cp,value<<(6*extra),context); extra=0; }
+				if (extra) { ++fault; cp=encoder(cp,REPL,context); extra=0; }
 				if (0x00==(cc&0x80)) { cp=encoder(cp,cc,context); }
-				ei (0xC0==(cc&0xE0)) { extra=1; value=cc&0x1F; }
-				ei (0xE0==(cc&0xF0)) { extra=2; value=cc&0x0F; }
-				ei (0xF0==(cc&0xF8)) { extra=3; value=cc&0x07; }
-				else 		{ ++fault; cp=encoder(cp,cc,context); }
+				ei (cc<0xC2) { ++fault; cp=encoder(cp,REPL,context); }
+				ei (cc<0xE0) { extra=1; total=2; value=cc&0x1F; }
+				ei (cc<0xF0) { extra=2; total=3; value=cc&0x0F; }
+				ei (cc<0xF5) { extra=3; total=4; value=cc&0x07; }
+				else 		{ ++fault; cp=encoder(cp,REPL,context); }
 				}
 			}
-		if (extra)  { ++fault; cp=encoder(cp,value<<(6*extra),context); };
+		if (extra)  { ++fault; cp=encoder(cp,REPL,context); };
 		}
 	ei (isizeN==2) {
 		int extra=0;
@@ -789,19 +746,21 @@ Obj uN_Convert(int isizeN,UcEncoder encoder,pointer context,pointer uNstr, int c
 			int cc=((unsigned short*)uNstr)[len];
 			if (0xDC00==(cc&0xFC00)) {
 				if (extra) { cp=encoder(cp,((extra&0x3FF)<<10|(cc&0x3FF))+0x10000,context); extra=0; }
-				else       { ++fault; cp=encoder(cp,cc,context); }
+				else       { ++fault; cp=encoder(cp,REPL,context); }
 				}
 			else {
-				if (extra)  { ++fault; cp=encoder(cp,extra,context); extra=0; }
+				if (extra)  { ++fault; cp=encoder(cp,REPL,context); extra=0; }
 				if (0xD800==(cc&0xFC00)) { extra=cc; }
 				else		{ cp=encoder(cp,cc,context); }
 				}
 			}
-		if (extra)  { ++fault; cp=encoder(cp,extra,context); }
+		if (extra)  { ++fault; cp=encoder(cp,REPL,context); }
 		}
 	else {
 		for(int len=0;len<countOrNeg1;++len) {
-			cp=encoder(cp,((int4*)uNstr)[len],context);
+			int4 v=((int4*)uNstr)[len];
+			if (v<0 || v>UTF8max || (v>=0xD800 && v<=0xDFFF)) { ++fault; v=REPL; }
+			cp=encoder(cp,v,context);
 			}
 		}
 	if (faults) *faults=(fault);
@@ -866,40 +825,6 @@ Data Data_FromFile(char *path) {
 	fclose(is);
 	if (got!=size) OAbort("did not read entire file?");
 	return(keepO(data));
-	}
-
-	#include <sys/stat.h>
-
-huge file_size(char *path) {
-	struct stat a; if (stat(path,&a)) return(EOF);
-	return(a.st_size);
-	}
-
-huge file_time(char *path) {
-	struct stat a; if (stat(path,&a)) return(EOF);
-	return(a.st_mtime);
-	}
-
-	#if _WIN32
-		#define lstat stat
-		#define S_IFLNK  0xC300
-		#define S_IFSOCK 0xC400
-	#endif
-
-int file_typeCode(char *path,bool reportlinks) {
-	struct stat a;
-	if (reportlinks) { if (lstat(path,&a)) return('?'); }
-	  else           { if (stat(path,&a))  return('?'); }
-	switch(a.st_mode & S_IFMT)	{
-		case S_IFREG:	return('-');
-		case S_IFDIR:	return('d');
-		case S_IFCHR:	return('c');
-		case S_IFBLK:	return('b');
-		case S_IFIFO:	return('p');
-		case S_IFLNK:	return('l');
-		case S_IFSOCK:	return('s');
-		default: 		return('u');
-		}
 	}
 
 typedef int  $FORMAT23 OSig(oPrintf)(Obj obj,char *format,...) ; sig_(oPrintf);
@@ -1083,6 +1008,7 @@ $boot(CList) {
 		int lno,pos,blobNel,iLevel;
 		char a[ALEN+16];
 		bool apple;
+		uhuge flags;
 		} *PLPTR1;
 	#undef  Self
 	#define Self PLPTR1
@@ -1118,8 +1044,8 @@ $boot(CList) {
 			}
 		}
 
-static pointer ptrToken(Self self,int flags) {
-	int cc,started=flags&1,killspace= !(flags&2);
+static pointer ptrToken(Self self,int Flags) {
+	int cc,started=Flags&1,killspace= !(Flags&2);
 	while(1) {
 		if (!started) while(1)	{
 			cc=ptr_getCc(self); if (cc==EOF) abortP("EOF starting Token.");
@@ -1161,8 +1087,7 @@ static pointer ptrToken(Self self,int flags) {
 		"!DOCTYPE codalist SYSTEM",
 		NULL};
 
-	static pointer ptrLoadTop(Self self,int4 *typeptr) {
-		int type=0;
+	static pointer ptrLoadTop(Self self) {
 		if (!ptrToken(self,2)) return(0);
 		if (cs_prefix("?xml",_ a)) {
 			if (!cs_exact(plistParts4[0],_ a)) 	abortP("wrong 1st token: xml version.");
@@ -1174,11 +1099,10 @@ static pointer ptrToken(Self self,int flags) {
 			else abortP("wrong 2nd token lhs: DOCTYPE plist | DOCTYPE codalist.");
 			if (!ptrToken(self,2)) return(0);
 			}
-		if (cs_prefix("plist",_ a)) 	{ type=PLIST_Apple; _ apple=1; }
-		ei (cs_exact("codalist",_ a)) 	{ type=0; _ apple=0; }
+		if (cs_prefix("plist",_ a)) 	{ _ apple=1; }
+		ei (cs_exact("codalist",_ a)) 	{ _ apple=0; }
 		else abortP("wrong 3rd token: plist | codalist.(%s)",_ a);
 
-		if (typeptr) *typeptr=type;
 		return(self);
 		}
 
@@ -1345,30 +1269,59 @@ static pointer ptrToken(Self self,int flags) {
 		return keepO(obj);
 		}
 
-	static __thread int4 PList_lastLoadTypeThread=0;
-int4 PList_lastLoadType() { return(PList_lastLoadTypeThread); }
+	static bool xmlTrailingOk(Self self) {
+		_ pos=white_comm_skip(_ pos,_ blobNel,_ blob,!hasFlag(PLIST_Strict) );
+		if (_ pos < _ blobNel) abortP("characters after the XML value");
+		return(true);
+		}
 
-Obj PList_FromBlock(int count,pointer block,int flags) { (void)flags;
+	static __thread huge PList_lastLoadTypeThread=0;
+huge PList_lastLoadType() { return(PList_lastLoadTypeThread); }
+void PList_set_lastLoadType(huge flag) { PList_lastLoadTypeThread=flag; }
+
+Obj PList_FromBlock(int count,pointer block,uhuge flags) {
+
+	if (flags&~PLIST_KNOWN) OAbort("bad flags 0x%llx for XML.",flags);
+
 	if (!block) OAbort("Null data!");
+
+	if (count>=3 && 0==cs_blockCmp(block,BOMx3,3)) { block=(char *)block+3; count-=3; }
+
+	for(int j=0;j<count;++j) {
+		int cc= *(Char)(block+j);
+		if (!cc) {
+			for(int k=j+1;k<count;++k)
+				if (*(Char)(block+k)) OAbort("NUL byte inside the XML text (offset %d).",j);
+			count=j; break;
+			}
+		}
+
 	Self self=alocS(sizeat(Self));
 		_ blob=block;
 		_ blobNel=count;
+		_ flags=flags;
 	if (_ blobNel<16) abortP("Not enough data!");
-	if (0==cs_blockCmp(block,"bplist",6)) {
-		PList_lastLoadTypeThread=PLIST_Binary;
 
-		char *proto="Obj PList_BinaryLoad(int,pointer);";
-		Obj (*loader)(int,pointer)=Plugin_fromProto(proto);
-		if (!loader) OAbort("%s; no plugin: %s.",__func__,proto);
-		return loader(count,block);
+	if (!ptrLoadTop(self)) return(0);
+
+ 	huge formats=hasFlag2(PLIST_FORMATS);
+	if (_ apple==1) {
+		if (formats!=0 && !hasFlag2(PLIST_Apple)) abortP("APPLE XML was not allowed");
 		}
-	if (!ptrLoadTop(self,&PList_lastLoadTypeThread)) return(0);
+	if (_ apple==0) {
+		if (formats!=0 && !hasFlag2(PLIST_Coda_C)) abortP("Coda_C XML was not allowed");
+		}
 
 	cleanO Obj obj=ptrLoadItem(self,0); if (!obj) return(0);
 		if (!ptrToken(self,0)) return(0);
-		if (cs_exact(_ a,"/plist"))    ;
-		ei (cs_exact(_ a,"/codalist")) ;
+		if (_ apple==1 && cs_exact(_ a,"/plist"))    ;
+		ei (_ apple==0 && cs_exact(_ a,"/codalist")) ;
 		else abortP("last token must be </plist|codalist> got <%s>",_ a);
+
+	if (hasFlag(PLIST_NoTrailing) && !xmlTrailingOk(self)) return(0);
+	PList_set_lastLoadType(_ apple ? PLIST_Apple : PLIST_Coda_C);
+
+ 	if (obj==aNull) return JsonNull_Value();
 
 	return(keepO(obj));
 	}
@@ -1474,10 +1427,17 @@ $boot(PList) { PList_leafs_init(); }
 			++str;
 			int pos=cc_pos(';',str);
 			if (pos!=EOF) {
-				int utf=0;
-				if (*str=='x') utf=strtoll(str+1,0,16);
-				   else		   utf=strtoll(str,0,10);
-				if (utf<=0) return(0);
+
+				int utf=0,hex=(*str=='x'),digits=0;
+				for(const char *dp=str+hex;dp<str+pos;++dp,++digits) {
+					int dv=(*dp>='0' && *dp<='9') ? *dp-'0' :
+						(hex && *dp>='a' && *dp<='f') ? *dp-'a'+10 :
+						(hex && *dp>='A' && *dp<='F') ? *dp-'A'+10 : -1;
+					if (dv<0 || digits>=8) return(0);
+					utf=utf*(hex?16:10)+dv; if (utf>UTF8max) return(0);
+					}
+				if (utf<=0 || !digits || (utf>=0xD800 && utf<=0xDFFF)) return(0);
+
 				char *buff=string+(*kp);
 				char *endcp=uc_encode(buff,utf,0);
 				int len=endcp-buff; if (len<1 || len>4) return(0);
@@ -1520,7 +1480,7 @@ static int encodedLength(char *a) {
 		int cc=a[j];
 		if (cc=='&') len+=5;
 		ei (cc=='<' || cc=='>') len+=4;
-		ei (isXmlCtl(cc)) len+=5;
+		ei (isXmlCtl(cc)) len+=(cc>=10 ? 5 : 4) ;
 		else ++len;
 		}
 	return(len);
@@ -1560,7 +1520,9 @@ char* PList_stringEncode(int bufsize,char *buffer,char *a,Char *extra,bool amp38
 
 	#define BLEN (4096+4096)
 	typedef struct PLPTR2_ {
-		int  iLevel,flags; huge nodes;
+		int  iLevel;
+		uhuge flags;
+		huge nodes;
 		char b[BLEN+16];
 		oPrintf oprintf;
 		Obj stream;
@@ -1570,19 +1532,16 @@ char* PList_stringEncode(int bufsize,char *buffer,char *a,Char *extra,bool amp38
 
 	#define ePrintf(...) self->oprintf(self->stream,__VA_ARGS__)
 
-	#define hasFlag(bitflag) (self->flags & bitflag)
-
 	static pointer saveItem(Self self,Obj obj,int isArray,int indent) ;
 
-Obj PList_toStream(Obj stream,Obj container,int flags) {
-	if (flags & PLIST_Binary) {
-		char *proto="Obj PList_BinaryWrite(Obj,Obj,int);";
-		Obj (*writer)(Obj,Obj,int)=Plugin_fromProto(proto);
-		if (!writer) OAbort("%s; no plugin: %s.",__func__,proto);
-		return writer(stream,container,flags);
-		}
+Obj PList_toStream(Obj stream,Obj container,uhuge flags) {
+
+	if ((flags&~PLIST_KNOWN) || PList_fmtBad(flags,PLIST_Apple|PLIST_Coda_C)
+		|| (flags&(PLIST_Apple|PLIST_Coda_C))==(PLIST_Apple|PLIST_Coda_C))
+			OAbort("bad flags 0x%llx for XML.",(uhuge)flags);
+
 	oPrintf oprintf=(pointer)fprintf;
-	if (flags & PLIST_ObjectStream) {
+	if (hasFlag2(PLIST_ObjectStream)) {
 		oprintf=OResponds(stream,oPrintf);
 		if (!oprintf) OAbort("stream does not respond to: %s",sig_oPrintf);
 		}
@@ -1592,21 +1551,23 @@ Obj PList_toStream(Obj stream,Obj container,int flags) {
 		_ oprintf=oprintf;
 		_ stream=stream;
 
-	if (!(flags & PLIST_NoEncoding))
+	if (!hasFlag(PLIST_NoEncoding))
 		ePrintf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
 
 	if (hasFlag(PLIST_Apple)) {
-		if (!(flags & PLIST_NoDoctype))
+
+		if (!hasFlag(PLIST_NoDoctype))
 			ePrintf("<!DOCTYPE plist PUBLIC \"-/" "/Apple%s/" "/DTD PLIST 1.0/" "/EN\" "
 				"\"http:/" "/www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
 				(hasFlag(PLIST_AddComputer)?" Computer":""));
-		if (!(flags & PLIST_NoPVersion)) ePrintf("<plist version=\"1.0\">\n");
+		if (!hasFlag(PLIST_NoPVersion)) ePrintf("<plist version=\"1.0\">\n");
 		  else						   ePrintf("<plist>\n");
 		if (!saveItem(self,container,2,-1)) return(0);
 		ePrintf("</plist>\n");
 		}
 	  else	{
-		if (!(flags & PLIST_NoDoctype))
+
+		if (!hasFlag(PLIST_NoDoctype))
 		ePrintf("<!DOCTYPE codalist SYSTEM \"http:/" "/www.coda-c.com/dtds/codalist.dtd\">\n");
 		ePrintf("<codalist>\n");
 		if (!saveItem(self,container,2,-1)) return(0);
@@ -1672,7 +1633,7 @@ Obj PList_toStream(Obj stream,Obj container,int flags) {
 
 		if (isa_(obj,Bool)) ePrintf("<%s/>\n",buffer);
 		ei (isa_(obj,Data)) {
-			Data2_PLData2os(self,(_ flags>>16)&0x0FFF,indent+1-leaf,aa);
+			Data2_PLData2os(self,PList_chunk(_ flags),indent+1-leaf,aa);
 			}
 		else ePrintf("<%s>%s</%s>\n",kind,buffer,kind);
 
@@ -1780,63 +1741,33 @@ Obj PList_toStream(Obj stream,Obj container,int flags) {
 	static void Data2_PLData2os(Self self,int chunk,int indent,Char str) {
 		if (chunk && (chunk<4 || chunk>4095)) chunk=72;
 		ePrintf("<%s>","data");
-			int len=cs_length(str);
-		cleanO Char work=newOC(Char,2*len+1024);
-		int j,cc,pos=0;
-		for(j=0;0!=(cc=str[j]);++j) {
-			char *temp=data2White(j,chunk,indent,0);
-			if (temp) { int lll=cs_length(temp); cs_strcopy(work+pos,temp); pos+=lll; }
+
+		char work[2048]; int pos=0;
+		int j,cc;
+ 		for(j=0;0!=(cc=str[j]);++j) {
+ 			char *temp=data2White(j,chunk,indent,0);
+			if (temp) {
+				int lll=cs_length(temp);
+				if (pos+lll+2>(int)sizeof(work)) { work[pos]=0; ePrintf("%s",work); pos=0; }
+				cs_strcopy(work+pos,temp); pos+=lll;
+				}
+			if (pos+2>(int)sizeof(work)) { work[pos]=0; ePrintf("%s",work); pos=0; }
 			work[pos++]=cc;
+ 			}
+		char *temp=data2White(j,chunk,indent,1);
+		if (temp) {
+			int lll=cs_length(temp);
+			if (pos+lll+2>(int)sizeof(work)) { work[pos]=0; ePrintf("%s",work); pos=0; }
+			cs_strcopy(work+pos,temp); pos+=lll;
 			}
-			char *temp=data2White(j,chunk,indent,1);
-			if (temp) { int lll=cs_length(temp); cs_strcopy(work+pos,temp); pos+=lll; }
 		work[pos]=0;
-		ePrintf("%s",work);
-		ePrintf("</%s>\n","data");
-		}
+		if (pos) ePrintf("%s",work);
+ 		ePrintf("</%s>\n","data");
+ 		}
 
-Obj PList_save(char *file,Obj container,int flags) {
-	cleanO FileMem fff=FileMem_Open(0); if (!fff) return(0);
-	if (!PList_toStream(fff,container,flags|PLIST_ObjectStream)) return(0);
-	cleanO Data data=FileMem_ToData(fff); if (!data) return(0);
-	FILE *os=fopen(file,"wb"); if (!os) OAbort("can't write file.");
-		huge size=Data_count(data);
-		huge nout=file_write(os,data,size);
-		if (nout!=size) OAbort("WRITE error %d vs %d?",(int)nout,(int)size);
-		if (fclose(os)) OAbort("fclose Error?");
-	return(container);
-	}
-
-Obj PList_Load(char *file,int flags) {
-	cleanO Data data=Data_FromFile(file); if (!data) return(0);
-	return PList_FromBlock(Data_count(data),data,flags);
-	}
-
-static CDictionary Plugin_dictionary_dict=0;
-
-CDictionary Plugin_dictionary() {
-	if (!Plugin_dictionary_dict) {
-		Plugin_dictionary_dict=newO(CDictionary);
-		Global_objectAddress(&Plugin_dictionary_dict);
-		}
-	return(Plugin_dictionary_dict);
-	}
-
-void Plugin_register(char *proto,pointer address) {
-	Dict_set(Plugin_dictionary(),proto,address);
-	}
-
-pointer Plugin_fromProto(char *proto) {
-    return Dict_sub(Plugin_dictionary(),proto);
-	}
-
-#if 1==0
-void PList_Binary() {
-	}
-#endif
 	typedef struct { void *context; int (*fun)(const void *aa, const void *bb, void *context); } ZsortData;
 
-#if LINUX
+#if __linux__
 	static int zsortSwap(const void *aa, const void *bb,void *context) {
 		ZsortData *data=(ZsortData*)context;
 		return data->fun(*((void **)aa),*((void **)bb),data->context);
@@ -1851,11 +1782,11 @@ void PList_Binary() {
 void pointer_sort(pointer base,int nel,void *IfunVVC,void *context) {
 	if (nel<2 || !base) return;
 	ZsortData tmp; tmp.context=context; tmp.fun=IfunVVC;
-	#if LINUX
+	#if __linux__
 		qsort_r(base, nel, sizeof(void *), zsortSwap, &tmp);
 	#elif _WIN32
 		qsort_s(base, nel, sizeof(void *), zsortSwap, &tmp);
-	#elif APPLE
+	#elif __APPLE__
 		qsort_r(base, nel, sizeof(void *), &tmp, zsortSwap);
 	#else
 		#error "pointer_sort: unknown operating system";
@@ -1864,7 +1795,7 @@ void pointer_sort(pointer base,int nel,void *IfunVVC,void *context) {
 
 	typedef int (*cmpReff)(const void *, const void *);
 
-#if LINUX
+#if __linux__
 	static int zsortReff(const void *aa, const void *bb,void *fun) {
 		return ((cmpReff)fun)(*((void **)aa),*((void **)bb));
 		}
@@ -1876,11 +1807,11 @@ void pointer_sort(pointer base,int nel,void *IfunVVC,void *context) {
 
 void pointer_sort2(pointer base,int nel,void *IfunVV) {
 	if (nel<2 || !base) return;
-	#if LINUX
+	#if __linux__
 		qsort_r(base, nel, sizeof(void *), zsortReff, IfunVV);
 	#elif _WIN32
 		qsort_s(base, nel, sizeof(void *), zsortReff, IfunVV);
-	#elif APPLE
+	#elif __APPLE__
 		qsort_r(base, nel, sizeof(void *), IfunVV, zsortReff);
 	#else
 		#error "pointer_sort2: unknown operating system";
@@ -1918,7 +1849,7 @@ enum {  MarkerNull=0x00, MarkerFalse=0x08, MarkerTrue=0x09, MarkerFill=0x0F, Mar
 
 	typedef struct { uchar magicXXX[6],versionXXX[2]; } Header;
 
-	typedef struct PLPTR3_ { unsigned char* blob; int blobNel; Trailer ender; Obj *cache; } *PLPTR3;
+	typedef struct PLPTR3_ { uchar* blob; int blobNel; Trailer ender; Obj *cache; unsigned int *uses; } *PLPTR3;
 	#undef  Self
 	#define Self PLPTR3
 
@@ -1952,7 +1883,7 @@ enum {  MarkerNull=0x00, MarkerFalse=0x08, MarkerTrue=0x09, MarkerFill=0x0F, Mar
  		}
 
 	static void *bplistAbort(Self self,Char msg) { (void)self;
-		Error_F("PList_BinaryLoad; %s",msg);
+		Error_F("ABin_FromBlock; %s",msg);
 		freeO(msg);
 		return(0);
 		}
@@ -1962,7 +1893,10 @@ enum {  MarkerNull=0x00, MarkerFalse=0x08, MarkerTrue=0x09, MarkerFill=0x0F, Mar
 	static void *bplistTop(Self self) ;
 	static void *bplistObject(Self self,int idx,int level,bool isakey) ;
 
-Obj PList_BinaryLoad(int count,pointer block) {
+Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
+
+	if (flags&~PLIST_KNOWN) OAbort("bad flags 0x%llx for Apple Binary.",flags);
+
 	Self self=alocS(sizeat(Self));
 		_ blob=block;
 		_ blobNel=count;
@@ -1971,11 +1905,15 @@ Obj PList_BinaryLoad(int count,pointer block) {
 		if (!bplistTop(self)) return(0);
 	size_t cacheBytes=(size_t)numObjects*sizeof(Obj);
 	_ cache=allocC(cacheBytes); cs_blockZero(_ cache,cacheBytes);
+	size_t usesBytes=(size_t)numObjects*sizeof(unsigned int);
+	_ uses=allocC(usesBytes); cs_blockZero(_ uses,usesBytes);
 
 	void* obj=bplistObject(self,topObject,0,0);
 
 	for(uhuge j=0;j<numObjects;++j) if (_ cache[j]) freeO(_ cache[j]);
 	freeC(_ cache);
+	freeC(_ uses);
+	if (obj) PList_set_lastLoadType(PLIST_Binary);
 	if (obj==ANull) return JsonNull_Value();
 	return(obj);
 	}
@@ -2048,8 +1986,10 @@ Obj PList_BinaryLoad(int count,pointer block) {
 		uchar mark= *cp++;
 		uchar nib1= mark & 0xF0;
 		uchar nib2= mark & 0x0F;
-		if ((nib1==MarkerDict || nib1==MarkerArray || nib1==MarkerSet) && _ cache[idx])
-			return keepO(_ cache[idx]);
+
+		if ((nib1==MarkerDict || nib1==MarkerArray || nib1==MarkerSet) && _ cache[idx] &&
+			_ uses[idx]<PLIST_MAX_SHARE) { ++_ uses[idx]; return keepO(_ cache[idx]); }
+
 		uhuge nel=nib2;
 		if (nel==0x0F)	{
 			if (!bpFits(self,cp,1,1)) abortF("BPO: truncated length marker.");
@@ -2072,7 +2012,7 @@ Obj PList_BinaryLoad(int count,pointer block) {
 				if (!bpFits(self,cp,nel,2*(uhuge)refWidth)) abortF("BPO: dict[%llu] past the object area.",nel);
 				Dictionary dict=newO(Dictionary);
 				if (!buildDict(self,dict,level,nel,cp)) { freeO(dict); return(0); }
-				_ cache[idx]=keepO(dict);
+				setO(_ cache[idx],dict); _ uses[idx]=1;
 				return dict;
 
 			case MarkerSet:
@@ -2081,7 +2021,7 @@ Obj PList_BinaryLoad(int count,pointer block) {
 				Array array=newO(Array);
 				if (!buildArray(self,array,level,nel,cp)) { freeO(array); return(0); }
 				if (nib1==MarkerSet) Array_toaSet(array);
-				_ cache[idx]=keepO(array);
+				setO(_ cache[idx],array); _ uses[idx]=1;
 				return array;
 
 			case MarkerUnicode16:
@@ -2158,10 +2098,6 @@ Obj PList_BinaryLoad(int count,pointer block) {
 		abortF("Unknown Marker: 0x%02x",mark);
 		}
 
-$boot(plload) {
-	Plugin_register("Obj PList_BinaryLoad(int,pointer);", PList_BinaryLoad);
-	}
-
 	#include <time.h>
 	#include <errno.h>
 
@@ -2191,7 +2127,7 @@ static huge PList_getoat(Dict objdict,pointer address) {
 	return(oat);
 	}
 
-static int4 PList_flatten(Obj container,Array objlist,Dict objdict,Obj uniquer,Obj *stk,int flags,int level) {
+static int4 PList_flatten(Obj container,Array objlist,Dict objdict,Obj uniquer,Obj *stk,uhuge flags,int level) {
 	if (level>MAX_PLEVEL) { Error_F("too many levels(%d). Circular?",level); return(EOF); }
 
 	bool isbox=(isa_(container,Dict) || isa_(container,Array));
@@ -2220,7 +2156,7 @@ static int4 PList_flatten(Obj container,Array objlist,Dict objdict,Obj uniquer,O
 	if (isa_(container,Dict)) {
 		cleanO Pointer vector=Dictionary_AllKeys(container);
 		int nnn=Pointer_count(vector);
-		if (!(flags & PLIST_UnsortedDict)) pointer_sort2(vector,nnn,strcmp);
+		if (!hasFlag2(PLIST_UnsortedDict)) pointer_sort2(vector,nnn,strcmp);
 		for(int j=0;j<nnn;++j) {
 			cleanO Char word=Char_Value(vector[j]);
 			int4 loc1=PList_flatten(word, objlist, objdict,uniquer,stk,flags,level+1); if (loc1<0) return(EOF);
@@ -2272,12 +2208,14 @@ static pointer outref(Self self,Obj ele,Dict objdict,int size) {
 	static int FILE_write(FILE *os,pointer buf,int nel) { return fwrite(buf,1,nel,os); }
 	static bool DateString_toReal(DateString obj,double *out) ;
 
-Obj PList_BinaryWrite(Obj stream,Obj container,int flags) {
+Obj ABin_toStream(Obj stream,Obj container,uhuge flags) {
+
+	if (PList_knownFmtBad(flags,PLIST_Binary)) OAbort("bad flags 0x%llx for Apple Binary.",flags);
 
 	Self self=alocS(sizeat(Self));
 		_ stream=stream;
 
-	if (flags & PLIST_ObjectStream) {
+	if (hasFlag2(PLIST_ObjectStream)) {
 		_ owrite=OResponds(stream,oWrite);
 		if (!_ owrite) OAbort("%s; stream does not respond to 'oWrite'",__func__);
 		}
@@ -2330,7 +2268,7 @@ Obj PList_BinaryWrite(Obj stream,Obj container,int flags) {
 					if (!u16) OAbort("%s; UTF-16 conversion failed",__func__);
 				int nel=Short_count(u16)-1;
 				#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-				for(int j=0;j<nel;++j) u16[j]= ((u16[j]<<8)&0xFF00) | ((u16[j]>>8)&0xFF);
+				for(int j=0;j<nel;++j) { uint u=(ushort)u16[j]; u16[j]=(short)(((u<<8)&0xFF00) | (u>>8)); }
 				#endif
 
 				uchar marker = (MarkerUnicode16 | (nel < 15 ? nel : MarkerFill));
@@ -2431,7 +2369,7 @@ Obj PList_BinaryWrite(Obj stream,Obj container,int flags) {
 
     huge so_far= _ outTell;
 	if (so_far>Memory_alocO_max())
-		OAbort("%s; output is %lld bytes, PList_BinaryLoad() reads at most 4 GiB",__func__,so_far);
+		OAbort("%s; output is %lld bytes, ABin_FromBlock() reads at most 16 MiB",__func__,so_far);
     ender.offsAt = so_far; bswap64host(ender.offsAt);
     ender.offsWid = byteCount(so_far);
 
@@ -2456,18 +2394,6 @@ static bool DateString_toReal(DateString obj,double *out) {
 	return(true);
  	}
 
-$boot(plwrite) {
-	Plugin_register("Obj PList_BinaryWrite(Obj,Obj,int);",PList_BinaryWrite);
-	}
-
-	pointer bogus1plist() { return PList_BinaryLoad; }
-	pointer bogus2plist() { return PList_BinaryWrite; }
-
-void PList_Binary() {
-	bogus1plist();
-	bogus2plist();
-	}
-
 static Array Unique_array(Obj uniquer,Obj obj) {
 	Char kind=kindO(obj);
 	Array list=Dict_sub(uniquer,kind);
@@ -2489,14 +2415,14 @@ static Obj Unique_lookup(Dictionary dict,char *key,Obj obj,bool *isadup) {
 	*isadup=0; return(obj);
 	}
 
-Obj Unique_obj(Obj uniquer,Obj obj,bool *isadup,int flags) {
+Obj Unique_obj(Obj uniquer,Obj obj,bool *isadup,uhuge flags) {
 	if (!uniquer) return newO(Dictionary);
-	if (flags & BINARY_NoComp) { *isadup=0; return(obj); }
+	if (hasFlag2(BINARY_NoComp)) { *isadup=0; return(obj); }
 
 	bool isChar=isa_(obj,Char);
 	bool isHuge=isa_(obj,Huge);
 	if (isChar || isHuge) ;
-	ei ((flags & BINARY_MaxComp) && (
+	ei (hasFlag2(BINARY_MaxComp) && (
 		isa_(obj,Bool) ||
 		isa_(obj,Real) ||
 		isa_(obj,Data) ||
@@ -2525,7 +2451,7 @@ Obj Unique_obj(Obj uniquer,Obj obj,bool *isadup,int flags) {
 		if (obj==0) {
 			if (prev==0) return(prev);
 			}
-		else {
+		else if (prev) {
 			int prevsize=sizeO(prev);
 			if (prevsize==objsize) {
 				if (0==cs_blockCmp(prev,obj,objsize)) return(prev);
@@ -2536,8 +2462,8 @@ Obj Unique_obj(Obj uniquer,Obj obj,bool *isadup,int flags) {
 	*isadup=0; return(obj);
 	}
 
-void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
-	int chunk=((flags>>16)&0x0FFF);
+void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
+	int chunk=PList_chunk(flags);
 	if (chunk && (chunk<4 || chunk>4095)) chunk=72;
 
 	if (!chunk) { jprintf(stream,"%s",str); return; }
@@ -2562,13 +2488,12 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 
 	typedef struct PLPTR5_ {
 		unsigned char* blob;
-		int lno,pos,blobNel,iLevel,flags;
+		int lno,pos,blobNel,iLevel;
+		uhuge flags;
 		char a[ALEN+16];
 		} *PLPTR5;
 	#undef  Self
 	#define Self PLPTR5
-
-	#define hasFlag(bitflag) (self->flags & bitflag)
 
 	static pointer jsonAbort(Self self,Char msg) {
 		Error_F("pos %d: line %d: %s",_ pos,_ lno+1,msg);
@@ -2628,16 +2553,16 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 		cleanO Char temp=(size<=ALEN ? 0 : newOC(Char,size+8));
 		if (temp && !extra) abortP("Item too large: %d w/o extra",size);
 		char *buffer=(temp ? temp : _ a);
-		int backs=0;
+		int backs=0,rawrun=0;
 		while(1) {
 			cc=jsn_getCc(self); if (cc==EOF) abortP("EOF in LoadKey.(NEVER)");
 			if (cc==thequote && (backs&1)==0) break;
 			if (cc=='\\' && !backs) { ++backs; continue; }
 			bool escaped=(backs!=0);
-			if (!escaped && cc<0x20 && (_ flags & PLIST_Strict))
+			if (!escaped && cc<0x20 && hasFlag(PLIST_Strict))
 				abortP("control character 0x%02x in a string (strict JSON needs an escape)",cc);
 			if (backs) { backs=0;
-				if ((_ flags & PLIST_Strict) && !cc_inString(cc,"\"\\/bfnrtu"))
+				if (hasFlag(PLIST_Strict) && !cc_inString(cc,"\"\\/bfnrtu"))
 					abortP("bad escape \\%c in a string",cc);
 				if (cc=='b') cc='\b';
 				ei (cc=='f') cc='\f';
@@ -2660,6 +2585,8 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 								int lowsur=0; if (!gethex4(self,&lowsur)) return(0);
 								if (0xDC00!=(lowsur &0xFC00)) abortP("Bad low surrogate 0x%04x",lowsur);
 								cpoint=(((cpoint &0x3FF)<<10 | (lowsur &0x3FF))+0x10000);
+								if (cpoint==UTF8max)
+									abortP("U+10FFFF in a string: it is reserved for an embedded NUL.");
 								}
 							}
 						}
@@ -2669,19 +2596,21 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 						cpoint=UTF8max;
 						}
 					if (cpoint>=0xD800 && cpoint<=0xDFFF) {
-						if (_ flags & PLIST_Strict) abortP("unpaired surrogate \\u%04X in a string",cpoint);
+						if (hasFlag(PLIST_Strict)) abortP("unpaired surrogate \\u%04X in a string",cpoint);
 						cpoint=0xFFFD;
 						}
 					if (p+4>=size) abortP("String too large. %d (extra %p) Never?",p,extra);
 					char *buff=buffer+p;
 					char *endcp=uc_encode(buff,cpoint,0);
 					int len=endcp-buff; if (len<1 || len>4) len=0;
-					p+=len;
+					p+=len; rawrun=0;
 					continue;
 					}
 				}
 			if (p>=size) abortP("Key|Item too large. %d (extra %p) NEVER",p,extra);
-			buffer[p++]=cc;
+			buffer[p++]=cc; ++rawrun;
+			if (rawrun>=4 && cc==0xBF && !memcmp(buffer+p-4,"\xF4\x8F\xBF\xBF",4))
+				abortP("U+10FFFF in a string: it is reserved for an embedded NUL.");
 			}
 		buffer[p]=0;
 		if (uc_faults(buffer)) abortP("Non-UTF8 dict:key(%s)",buffer);
@@ -2698,7 +2627,7 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 			static Char ender=Os("}");
 			cleanO Obj key=jsnLoadItem(self,ender,0); if (!key) return(0);
 			if (key==ender) {
-				if (afterComma && (_ flags & PLIST_Strict)) abortP("Dict: comma before the closing brace.");
+				if (afterComma && hasFlag(PLIST_Strict)) abortP("Dict: comma before the closing brace.");
 				break;
 				}
 			afterComma=false;
@@ -2718,7 +2647,7 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 		}
 
 	static pointer jsnLoadArray(Self self,Array array) {
-		bool strict=(_ flags & PLIST_Strict); bool afterComma=false; int nitems=0;
+		bool strict=hasFlag(PLIST_Strict); bool afterComma=false; int nitems=0;
 		while(1) {
 			static Char ender=Os("]");
 			cleanO Obj obj=jsnLoadItem(self,ender,0); if (!obj) return(0);
@@ -2739,21 +2668,6 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 			}
 		return("OK");
 		}
-/*** TODO remove this?
-	static pointer ptrHex(Self self) {
-		int j=0;
-		for(j=0;j+_ pos < _ blobNel && j<63;++j) {
-			int cc= cc_toCap(_ blob[j+_ pos]);
-			if (cc>='0' && cc<='9') ;
-			ei (cc>='A' && cc<='F') ;
-			else break;
-			}
-		Char string=alocS(j+1); cs_blockCopy(string,_ blob+ _ pos,j);
-		_ pos +=j;
-			Huge Huge2_FromHex(char *str) ;
-		return Huge2_FromHex(string) ;
-		}
-****/
 
 	static bool jsonNumberOk(const char *s) {
 		if (*s=='-') ++s;
@@ -2785,7 +2699,7 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 		Char string=alocS(j+1); cs_blockCopy(string,s,j);
  		_ pos +=j;
 
-		if (_ flags & PLIST_Strict) {
+		if (hasFlag(PLIST_Strict)) {
 			if (hex || !jsonNumberOk(string)) abortP("'%s' is not a JSON number",string);
 			}
 
@@ -2923,66 +2837,26 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,int4 flags) {
 		abortP("Bad char: 0x%02x?",cc);
 		}
 
-	static __thread int4 Json_lastLoadTypeThread=0;
-int4 Json_lastLoadType() { return(Json_lastLoadTypeThread); }
-
 	static bool jsnTrailingOk(Self self) {
-		while(1) {
-			int cc=jsn_getCc(self);
-			if (cc==EOF) return(true);
-			if (cc==32 || cc=='\t' || cc=='\r' || cc=='\n') continue;
-			if (cc=='/' && !(_ flags & PLIST_Strict)) {
-				int c2=jsn_getCc(self);
-				if (c2=='/') {
-					while((cc=jsn_getCc(self))!=EOF && cc!='\n') ;
-					continue;
-					}
-				if (c2=='*') {
-					for(int star=0;(cc=jsn_getCc(self))!=EOF;) {
-						if (star && cc=='/') break;
-						star=(cc=='*');
-						}
-					continue;
-					}
-				}
-			jsonAbort(self,Char_F("characters after the JSON value"));
-			return(false);
-			}
+		_ pos=white_comm_skip(_ pos,_ blobNel,_ blob,!hasFlag(PLIST_Strict) );
+		if (_ pos < _ blobNel) abortP("characters after the JSON value");
+		return(true);
 		}
 
-Obj Json_FromBlock(int count,pointer block,int flags) {
+Obj Json_FromBlock(int count,pointer block,uhuge flags) {
 	if (!block) OAbort("Null data!");
-	if (count>=3 && 0==cs_blockCmp(block,"\xEF\xBB\xBF",3)) { block=(char *)block+3; count-=3; }
 
-	bool redirect=(count>8 && 0==cs_blockCmp(block,"bplist0",7));
+	if (flags&~PLIST_KNOWN) OAbort("bad flags 0x%llx for JSON.",flags);
 
-	if (!redirect) {
-		for(int j=0;j<count;++j) {
-			int cc= *(Char)(block+j);
-			if (!cc) {
-				for(int k=j+1;k<count;++k)
-					if (*(Char)(block+k)) OAbort("NUL byte inside the JSON/XML text (offset %d).",j);
-				count=j; break;
-				}
-			}
-		}
+	if (count>=3 && 0==cs_blockCmp(block,BOMx3,3)) { block=(char *)block+3; count-=3; }
 
-	if (!redirect) {
-		for(int j=0;j<count;++j) {
-			int cc= *(Char)(block+j);
-			if (cc_isWhite(cc)) ;
-			ei (cc=='<') { redirect=1; break; }
-			else break;
+	for(int j=0;j<count;++j) {
+		int cc= *(Char)(block+j);
+		if (!cc) {
+			for(int k=j+1;k<count;++k)
+				if (*(Char)(block+k)) OAbort("NUL byte inside the JSON text (offset %d).",j);
+			count=j; break;
 			}
-		}
-	if (redirect) {
-		Obj obj=PList_FromBlock(count,block,flags);
-		if (obj) {
-			int flags=PList_lastLoadType();
-			if (0==(flags & (PLIST_Apple|PLIST_Binary))) flags|=PLIST_Coda_C;
-			Json_lastLoadTypeThread=flags;
-			}
-		return(obj);
 		}
 
 	Self self=alocS(sizeat(Self));
@@ -2991,9 +2865,11 @@ Obj Json_FromBlock(int count,pointer block,int flags) {
 		_ flags=flags;
 	cleanO Obj obj=jsnLoadItem(self,0,1);
 	if (obj==kComma || obj==kColon) OAbort("Json: ',' or ':' where a value was expected.");
-		#define NOTRAILING 1
-	if (obj && NOTRAILING && !jsnTrailingOk(self)) return(0);
-	if (obj) Json_lastLoadTypeThread=PLIST_Json;
+
+	if (obj) {
+		if (hasFlag(PLIST_NoTrailing) && !jsnTrailingOk(self)) return(0);
+		PList_set_lastLoadType(PLIST_Json);
+		}
 	return keepO(obj);
 	}
 
@@ -3001,17 +2877,17 @@ static int json_encodedLength(char *a) {
 	int len=0;
 	for(int j=0;a[j];++j) {
 		int cc=a[j]&0xFF;
-		if (cc=='/' || cc=='\\' || cc=='"') len+=2;
+		if (cc=='/' || cc=='\\' || cc=='\"') len+=2;
 		ei (cc<32) len+=6;
 		else ++len;
 		}
 	return(len);
 	}
 
-char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,int4 flags) {
-	bool noes=(flags & JSON_NoEscapeSlash);
-	bool html=(flags & JSON_HTML);
-	bool nelf=(flags & JSON5_NoEscLF);
+char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,uhuge flags) {
+	bool noes=hasFlag2(JSON_NoEscapeSlash);
+	bool html=hasFlag2(JSON_HTML);
+	bool nelf=hasFlag2(JSON5_NoEscLF);
 	bufsize-=4;
 	if (extra) {
 		int size=json_encodedLength(a)+1;
@@ -3022,7 +2898,7 @@ char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,int4 flags)
 		int cc=a[j]&0xFF;
 		if (k>=bufsize) OAbort("%s; overflow %d.",__func__,k);
 		bool es= ( (!noes && !html) || (html && lcc=='<'));
-		if ( (es && cc=='/') || cc=='\\' || cc=='"') buffer[k++]='\\';
+		if ( (es && cc=='/') || cc=='\\' || cc=='\"') buffer[k++]='\\';
 		ei (nelf && cc=='\n') ;
 		ei (cc<32) {
 			buffer[k++]='\\';
@@ -3050,7 +2926,9 @@ char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,int4 flags)
 
 	#define BLEN (4096+4096)
 	typedef struct PLPTR6_ {
-		int  iLevel,flags,indent; huge nodes;
+		int  iLevel,indent;
+		huge nodes;
+		uhuge flags;
 		char b[BLEN+16];
 		oPrintf oprintf;
 		Obj stream;
@@ -3060,7 +2938,6 @@ char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,int4 flags)
 
 	#define ePrintf(...) self->oprintf(self->stream,__VA_ARGS__)
 
-	#define hasFlag(bitflag) (self->flags & bitflag)
 	#define isPretty()       (self->flags & JSON_Pretty)
 
 	#define pretty(str) prettySelf(self,str)
@@ -3071,15 +2948,14 @@ char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,int4 flags)
 
 	static pointer jsn_saveItem(Self self,Obj obj,int isArray) ;
 
-Obj Json_toStream(Obj stream,Obj container,int flags) {
+Obj Json_toStream(Obj stream,Obj container,uhuge flags) {
 	if (!stream)    OAbort("Void stream?");
 	if (!container) OAbort("Void container?");
 
-	if (flags & (PLIST_Coda_C | PLIST_Apple | PLIST_Binary))
-		return PList_toStream(stream,container,flags);
+	if (PList_knownFmtBad(flags,PLIST_Json)) OAbort("bad flags 0x%llx for JSON.",flags);
 
 	oPrintf oprintf=(pointer)fprintf;
-	if (flags & PLIST_ObjectStream) {
+	if (hasFlag2(PLIST_ObjectStream)) {
 		oprintf=OResponds(stream,oPrintf);
 		if (!oprintf) OAbort("stream does not respond to: %s",sig_oPrintf);
 		}
@@ -3197,8 +3073,7 @@ Obj Json_toStream(Obj stream,Obj container,int flags) {
 		for(j=0;j<nel;++j) {
 			if (j) { ePrintf(","); pretty("\n"); }
 			char *cp=vector[j];
-			Obj obj=Dictionary_subKey(container,cp);
-			if (!obj) OAbort("can't find obj for(%s) internal error? NEVER",cp);
+			Obj obj=Dictionary_keywordFromWord(cp)->item;
 			if (!Json_stringEncode(BLEN,_ b,cp,0,_ flags)) return(0);
 			jsn_indentEqn(self);
 			if (!jprints(self,_ b)) return(0);
@@ -3235,9 +3110,9 @@ Obj Json_toStream(Obj stream,Obj container,int flags) {
 		return(self);
 		}
 
-Obj Json_save(char *file,Obj container,int flags) {
+Obj CodaP_saver(char *file,Obj container,uhuge flags, Obj (*toStream)(Obj stream,Obj container,uhuge flags) ) {
 	cleanO FileMem fff=FileMem_Open(0); if (!fff) return(0);
-	if (!Json_toStream(fff,container,flags|PLIST_ObjectStream)) return(0);
+	if (!toStream(fff,container,flags|PLIST_ObjectStream)) return(0);
 	cleanO Data data=FileMem_ToData(fff); if (!data) return(0);
 	FILE *os=fopen(file,"wb"); if (!os) OAbort("can't write file.");
 		huge size=sizeO(data);
@@ -3247,9 +3122,101 @@ Obj Json_save(char *file,Obj container,int flags) {
 	return(container);
 	}
 
-Obj Json_Load(char *file,int flags) {
+Obj ABin_save(char *file, Obj cntr,uhuge flags) { return CodaP_saver(file,cntr,flags,ABin_toStream); }
+Obj PList_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cntr,flags,PList_toStream); }
+Obj Json_save(char *file, Obj cntr,uhuge flags) { return CodaP_saver(file,cntr,flags,Json_toStream); }
+
+Obj CodaP_toStream(Obj stream,Obj container,uhuge flags) {
+	if (hasFlag2(PLIST_Binary))             return ABin_toStream(stream,container,flags);
+	if (hasFlag2(PLIST_Apple|PLIST_Coda_C)) return PList_toStream(stream,container,flags);
+	if (hasFlag2(PLIST_Json))               return Json_toStream(stream,container,flags);
+	return Json_toStream(stream,container,flags);
+	}
+
+Obj CodaP_save(char *file,Obj cntr,uhuge flags) {  return CodaP_saver(file,cntr,flags,CodaP_toStream); }
+
+Obj CodaP_Loader(char *file,uhuge flags,Obj (*FromBlock)(int count,pointer block,uhuge flags) ) {
 	cleanO Data data=Data_FromFile(file); if (!data) return(0);
-	return Json_FromBlock(sizeO(data),data,flags);
+	return FromBlock(sizeO(data),data,flags);
+	}
+
+Obj PList_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,PList_FromBlock); }
+Obj Json_Load( char *file,uhuge flags) { return CodaP_Loader(file,flags,Json_FromBlock);  }
+Obj ABin_Load( char *file,uhuge flags) { return CodaP_Loader(file,flags,ABin_FromBlock); }
+
+	static bool isbin(int count,pointer block) {
+		return (count>8 && 0==cs_blockCmp(block,"bplist0",7));
+		}
+
+	static bool istext(int count,pointer block,char *starts) {
+		if (count>=3 && 0==cs_blockCmp(block,BOMx3,3)) { block=(char *)block+3; count-=3; }
+
+		int pos=white_comm_skip(0,count,block,1);
+		if (pos>=count) return(false);
+		int cc= ((uchar*)block) [ pos ];
+		return cc_inString(cc,starts);
+
+		}
+
+	static bool isxml(int count,pointer block) { return istext(count,block,"<"); }
+
+	static bool isjson(int count,pointer block) { return istext(count,block,"{["); }
+
+Obj CodaP_FromBlock(int count,pointer block,uhuge flags) {
+	huge formats=hasFlag2(PLIST_FORMATS);
+
+	if (isbin(count,block)) {
+		if (formats==0 || hasFlag2(PLIST_Binary)) return ABin_FromBlock(count,block,flags);
+		OAbort("binary file, but binary was not allowed.");
+		}
+
+	if (isxml(count,block)) {
+		if (formats==0 || hasFlag2(PLIST_Apple|PLIST_Coda_C)) return PList_FromBlock(count,block,flags);
+		OAbort("XML file, but XML was not allowed.");
+		}
+
+	if (isjson(count,block)) {
+		if (formats==0 || hasFlag2(PLIST_Json)) return Json_FromBlock(count,block,flags);
+		OAbort("JSON file maybe, but JSON was not allowed.");
+		}
+
+		if (formats==0 || hasFlag2(PLIST_Json)) return Json_FromBlock(count,block,flags);
+
+	OAbort("Unknown file type and JSON was not allowed.");
+	}
+
+Obj CodaP_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,CodaP_FromBlock); }
+
+	static int getCc_fun(int *posptr,int count,pointer block) {
+		if ((*posptr) >= count) return(EOF);
+		return ((uchar*)block) [ (*posptr)++ ];
+		}
+	#define getCc() getCc_fun(&pos,count,block)
+
+int white_comm_skip(int pos,int count,pointer block,bool skipcomm) {
+	while(1) {
+		int cc=getCc(); if (cc==EOF) return(pos);
+		if (cc==32 || cc=='\t' || cc=='\r' || cc=='\n') continue;
+		if (cc=='/' && skipcomm) {
+			int commpos=pos-1;
+			cc=getCc(); if (cc==EOF) return(commpos);
+			if (cc=='/') {
+				while((cc=getCc())!=EOF && cc!='\n') ;
+				if (cc==EOF) return(pos);
+				continue;
+				}
+			if (cc=='*') {
+				for(int star=0;(cc=getCc())!=EOF;) {
+					if (star && cc=='/') break;
+					star=(cc=='*');
+					}
+				if (cc==EOF) return(commpos);
+				continue;
+				}
+			return(commpos);
+			}
+		return(pos-1);
+		}
 	}
 
 void Array_sort(Array array,void *IcmpfunVVC,void *context) {
@@ -3262,11 +3229,6 @@ void Array_sort2(Array array,void *IcmpfunVV) {
 	if (nel>1) pointer_sort2(Array_rawAddress(array),nel,IcmpfunVV);
 	}
 
-int cc_count(char c,char *str) {
-	int j=0; for(;*str;++str) if (*str==c) ++j;
-	return(j);
-	}
-
 Array Char_Split(char* string,char* delimiter) {
 	Array array=newO(Array);
 	while(1) {
@@ -3277,6 +3239,133 @@ Array Char_Split(char* string,char* delimiter) {
 		}
 	Array_takeObject(array,Char_Value(string));
 	return(array);
+	}
+
+void defer_call_cleanup(void *vp) {
+	if (vp) {
+		Pointer self=(Pointer)vp;
+		void (*fun)(pointer)=self[0];
+		if (fun) fun(self[1]);
+		}
+	}
+
+void defer_NOP(void *vp) { (void)vp; }
+
+	#include <dirent.h>
+
+Array file_Folder(char *path) {
+	DIR *dir1=opendir(path); if (!dir1) return(0);
+	Array array=newO(Array);
+	Array_set_name(array,path);
+	struct dirent *dirfile;
+	while(0!=(dirfile=readdir(dir1))) {
+		char *file=dirfile->d_name;
+		if (file[0]=='.' && (!file[1] || (file[1]=='.' && !file[2]))) continue;
+		Array_takeObject(array,Char_Value(file));
+		}
+	closedir(dir1);
+	return array;
+	}
+
+int file_getCs(FILE *f,char *s,int mx) {
+	if (mx<1) return(0);
+	int c=0,i;
+	for(i=0;--mx>0 && (c=fgetc(f))!=EOF && c!='\n';++i) s[i]=c;
+	s[i]=0;
+	return( (c==EOF && i==0) ? EOF : i );
+	}
+
+Char ToInfo(Obj obj) {
+	return obj_(Info,obj);
+	}
+
+void CodaInfoValue(char *var,Char $CONSUMED value) {
+	Msg_("%s => %s",var,value);
+	freeO(value);
+	}
+
+void CodaEqualsValue(char *var,Char $CONSUMED value) {
+	Msg_("%s = %s",var,value);
+	freeO(value);
+	}
+
+bool cc_isCap(int c)   { return( c>='A' && c<= 'Z' ); }
+bool cc_isLow(int c)   { return( c>='a' && c<= 'z' ); }
+bool cc_isAlpha(int c) { return( cc_isLow(c) || cc_isCap(c) ); }
+bool cc_is09(int c)    { return( c>='0' && c<= '9' ); }
+bool cc_isWhite(int c) { return cc_inString(c," \t\n\r\f"); }
+
+int cc_toCap(int c)   { return( c>='a' && c<='z' ? c-32 : c); }
+int cc_toLow(int c)   { return( c>='A' && c<='Z' ? c+32 : c); }
+
+int cc_pos(char c,const char *str) {
+	for(const char *cp=str;*cp;++cp) if (*cp==c) return(cp-str);
+	return(EOF);
+	}
+
+int cc_posCap(char c,const char *str)  {
+	c=cc_toCap(c);
+	for(const char *cp=str;*cp;++cp) if (cc_toCap(*cp)==c) return(cp-str);
+	return(EOF);
+	}
+
+int cc_revPos(char c,const char *str) {
+	const char *cp=str+cs_length(str);
+	while(--cp>=str) if (*cp==c) break;
+	return(cp-str);
+	}
+
+int cc_count(char c,char *str) {
+	int j=0; for(;*str;++str) if (*str==c) ++j;
+	return(j);
+	}
+
+bool cs_prefix(const char *key,const char *str) {
+	while(*key) if (*key++ != *str++)	return(0);
+	return(1);
+	}
+
+bool cs_prefixCap(const char *key,const char *str) {
+	while(*key) if (cc_toCap(*key++)!=cc_toCap(*str++))	return(0);
+	return(1);
+	}
+
+void cs_copy(char *dest,const char *sour) {
+	int cc; while(1) { cc=(*sour++); if (!cc) break; (*dest++)=cc; }
+	*dest=0;
+	}
+
+bool cs_exactCap(const char *str1,const char *str2) {
+	while(*str1) if (cc_toCap(*str1++)!=cc_toCap(*str2++))	return(0);
+	return(*str2==0);
+	}
+
+int cs_pos(const char *key,const char *str) {
+	int pos=0,j,c; if (!*key) return(EOF);
+	c= *key++; if (!*key) return cc_pos(c,str);
+	while(1) {
+		if (!(j=cc_pos(c,str)+1)) return(EOF);
+		str+=j; pos+=j;
+		if (cs_prefix(key,str)) return(--pos);
+		}
+	}
+
+int cs_posCap(const char *key,const char *str) {
+	int pos=0,j,cc; if (!*key) return(EOF);
+	cc= *key++; if (!*key) return cc_posCap(cc,str);
+	while(1) {
+		if (!(j=cc_posCap(cc,str)+1)) return(EOF);
+		str+=j; pos+=j;
+		if (cs_prefixCap(key,str)) return(--pos);
+		}
+	}
+
+int4 cs_toInt4(const char *string) {
+	return strtol(string,0,10);
+	}
+
+double cs_toReal(const char *string) {
+	return strtod(string,0);
 	}
 
 char* cs_cap(char *str) { char* org=str;
@@ -3345,51 +3434,37 @@ void cs_trim(char *str) {
 	cs_rightTrim(str);
 	}
 
-void defer_call_cleanup(void *vp) {
-	if (vp) {
-		Pointer self=(Pointer)vp;
-		void (*fun)(pointer)=self[0];
-		if (fun) fun(self[1]);
+	#include <sys/stat.h>
+
+huge file_size(char *path) {
+	struct stat a; if (stat(path,&a)) return(EOF);
+	return(a.st_size);
+	}
+
+huge file_time(char *path) {
+	struct stat a; if (stat(path,&a)) return(EOF);
+	return(a.st_mtime);
+	}
+
+	#if _WIN32
+		#define lstat stat
+		#define S_IFLNK  0xC300
+		#define S_IFSOCK 0xC400
+	#endif
+
+int file_typeCode(char *path,bool reportlinks) {
+	struct stat a;
+	if (reportlinks) { if (lstat(path,&a)) return('?'); }
+	  else           { if (stat(path,&a))  return('?'); }
+	switch(a.st_mode & S_IFMT)	{
+		case S_IFREG:	return('-');
+		case S_IFDIR:	return('d');
+		case S_IFCHR:	return('c');
+		case S_IFBLK:	return('b');
+		case S_IFIFO:	return('p');
+		case S_IFLNK:	return('l');
+		case S_IFSOCK:	return('s');
+		default: 		return('u');
 		}
-	}
-
-void defer_NOP(void *vp) { (void)vp; }
-
-	#include <dirent.h>
-
-Array file_Folder(char *path) {
-	DIR *dir1=opendir(path); if (!dir1) return(0);
-	Array array=newO(Array);
-	Array_set_name(array,path);
-	struct dirent *dirfile;
-	while(0!=(dirfile=readdir(dir1))) {
-		char *file=dirfile->d_name;
-		if (file[0]=='.' && (!file[1] || (file[1]=='.' && !file[2]))) continue;
-		Array_takeObject(array,Char_Value(file));
-		}
-	closedir(dir1);
-	return array;
-	}
-
-int file_getCs(FILE *f,char *s,int mx) {
-	if (mx<1) return(0);
-	int c=0,i;
-	for(i=0;--mx>0 && (c=fgetc(f))!=EOF && c!='\n';++i) s[i]=c;
-	s[i]=0;
-	return( (c==EOF && i==0) ? EOF : i );
-	}
-
-Char ToInfo(Obj obj) {
-	return obj_(Info,obj);
-	}
-
-void CodaInfoValue(char *var,Char $CONSUMED value) {
-	Msg_("%s => %s",var,value);
-	freeO(value);
-	}
-
-void CodaEqualsValue(char *var,Char $CONSUMED value) {
-	Msg_("%s = %s",var,value);
-	freeO(value);
 	}
 
