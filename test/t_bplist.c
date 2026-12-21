@@ -1,0 +1,117 @@
+/* Binary plists: hand-built hostile files, writer output checks, and regressions. */
+#include "test.h"
+
+/* Build a bplist from object byte strings (offsets and refs are one byte, so the whole file must be under 256 bytes). */
+typedef struct { const unsigned char *b; int n; } Ob;
+static Data build(const Ob *o, int cnt, int top) {
+	unsigned char buf[512]; int p = 0, off[64];
+	memcpy(buf, "bplist00", 8); p = 8;
+	for (int i = 0; i < cnt; ++i) { off[i] = p; memcpy(buf + p, o[i].b, o[i].n); p += o[i].n; }
+	int tab = p;
+	for (int i = 0; i < cnt; ++i) buf[p++] = (unsigned char)off[i];
+	unsigned char tr[32] = {0}; tr[6] = 1; tr[7] = 1; tr[15] = (unsigned char)cnt; tr[23] = (unsigned char)top; tr[31] = (unsigned char)tab;
+	memcpy(buf + p, tr, 32); p += 32;
+	return Data_NewBlock(NULL, p, buf);
+}
+#define OB(...) { (const unsigned char[]){__VA_ARGS__}, sizeof((const unsigned char[]){__VA_ARGS__}) }
+static Obj LB(Data d, huge fl) { return ABin_FromBlock((int)sizeO(d), d, fl); }
+static const char *BJ(Ob *o, int cnt, int top) { static char b[512]; cleanO Data d = build(o, cnt, top); cleanO Obj r = LB(d, PLIST_Binary);
+	if (!r) return "ERR"; snprintf(b, sizeof b, "%s", J(r)); return b; }
+
+TEST(valid_minimal) {
+	Ob a[] = { OB(0x08) };            CHECK_STR(BJ(a, 1, 0), "false");
+	Ob b[] = { OB(0x09) };            CHECK_STR(BJ(b, 1, 0), "true");
+	Ob c[] = { OB(0x10, 0x2A) };      CHECK_STR(BJ(c, 1, 0), "42");
+	Ob d[] = { OB(0xA1, 0x01), OB(0x10, 0x07) };   CHECK_STR(BJ(d, 2, 0), "[7]");
+	Ob e[] = { OB(0xD1, 0x01, 0x02), OB(0x51, 'k'), OB(0x10, 0x01) };   CHECK_STR(BJ(e, 3, 0), "{\"k\":1}");
+	Ob f[] = { OB(0x00) };            CHECK_STR(BJ(f, 1, 0), "null");        /* top-level null */
+	}
+
+TEST(rejects_bad_structure) {
+	Ob cyc[] = { OB(0xA1, 0x00) };                          CHECK_STR(BJ(cyc, 1, 0), "ERR");   /* an array holding itself */
+	Ob cyc2[] = { OB(0xA1, 0x01), OB(0xA1, 0x00) };         CHECK_STR(BJ(cyc2, 2, 0), "ERR");
+	Ob oref[] = { OB(0xA1, 0x05) };                          CHECK_STR(BJ(oref, 1, 0), "ERR");   /* reference out of range */
+	Ob top[] = { OB(0x08) };                                 CHECK_STR(BJ(top, 1, 3), "ERR");    /* top object out of range */
+	Ob big[] = { OB(0xAF, 0x13, 0xFF, 0xFF, 0xFF, 0xFF) };   CHECK_STR(BJ(big, 1, 0), "ERR");    /* array count far past the file */
+	Ob str[] = { OB(0x5F, 0x13, 0x10, 0x00, 0x00, 0x00) };   CHECK_STR(BJ(str, 1, 0), "ERR");    /* string longer than the file */
+	Ob dat[] = { OB(0x4F, 0x13, 0x10, 0x00, 0x00, 0x00) };   CHECK_STR(BJ(dat, 1, 0), "ERR");
+	Ob mark[] = { OB(0xE0) };                                CHECK_STR(BJ(mark, 1, 0), "ERR");   /* undefined marker */
+	Ob trunc[] = { OB(0x23, 0x01) };                         CHECK_STR(BJ(trunc, 1, 0), "ERR");  /* real needs 8 bytes */
+	}
+
+TEST(truncation_never_crashes) {
+	cleanO Obj o = L("{\"a\":[1,2.5,\"x\",true],\"b\":{\"c\":\"\\u00e9\"}}", PLIST_Json);
+	cleanO Data d = W(o, PLIST_Binary);
+	CHECK(d);
+	for (int n = 0; d && n < (int)sizeO(d); ++n) { cleanO Obj r = ABin_FromBlock(n, d, PLIST_Binary); CHECK(!r); }
+	}
+
+TEST(byte_flips_never_crash) {
+	cleanO Obj o = L("{\"a\":[1,2.5,\"x\",true,\"\\u00e9\\ud83d\\ude00\"],\"b\":{\"c\":{\"CF$UID\":9}},\"d\":{\"CF$Date\":\"2001-01-01T00:00:00Z\"}}", PLIST_Json);
+	cleanO Data d = W(o, PLIST_Binary);
+	CHECK(d);
+	int n = d ? (int)sizeO(d) : 0, okc = 0;
+	for (int i = 0; i < n; ++i)
+		for (int v = 0; v < 256; v += 51) {
+			Data m = Data_NewBlock(NULL, n, d);
+			((unsigned char *)m)[i] = (unsigned char)v;
+			Obj r = ABin_FromBlock(n, m, PLIST_Binary);
+			if (r) { ++okc; freeO(r); }
+			freeO(m);
+			}
+	CHECK(okc > 0);                                           /* sanity: some flips still load */
+	}
+
+TEST(utf16_strings_swap_bytes) {                              /* regression: the signed-short shift in the UTF-16 writer */
+	cleanO Obj o = L("[\"\\u00e9\\u4e2d\\ud83d\\ude00\\uff00\"]", PLIST_Json);
+	cleanO Data d = W(o, PLIST_Binary);
+	cleanO Obj r = LB(d, PLIST_Binary);
+	CHECK(r && !strcmp(J(r), J(o)));
+	}
+
+TEST(binary_options) {
+	char big[3000]; memset(big, 'a', sizeof big - 1); big[sizeof big - 1] = 0;
+	cleanO Array a = newO(Array);
+	for (int i = 0; i < 5; ++i) { Char c = Char_Value(big); Array_addObject(a, c); freeO(c); }
+	cleanO Data n = W(a, PLIST_Binary | BINARY_NoComp);
+	cleanO Data x = W(a, PLIST_Binary | BINARY_MaxComp);
+	cleanO Data d = W(a, PLIST_Binary);
+	CHECK(n && x && d);
+	CHECK(n && x && sizeO(x) <= sizeO(n));                    /* repeated strings are shared when compression is allowed */
+	cleanO Obj rn = LB(n, PLIST_Binary), rx = LB(x, PLIST_Binary);
+	CHECK(rn && rx && !strcmp(J(rn), J(rx)));
+	}
+
+TEST(date_edges) {
+	/* real 0x33 = date; seconds since 2001 as a double */
+	unsigned char nan[] = { 0x33, 0x7F, 0xF8, 0, 0, 0, 0, 0, 0 };
+	unsigned char huge_[] = { 0x33, 0x43, 0xD5, 0x65, 0x64, 0x54, 0x00, 0x00, 0x00 };   /* about 1e18 seconds */
+	unsigned char ok[] = { 0x33, 0, 0, 0, 0, 0, 0, 0, 0 };
+	Ob a[] = { { nan, sizeof nan } };   CHECK_STR(BJ(a, 1, 0), "ERR");
+	Ob b[] = { { huge_, sizeof huge_ } }; CHECK_STR(BJ(b, 1, 0), "ERR");
+	Ob c[] = { { ok, sizeof ok } };     CHECK_STR(BJ(c, 1, 0), "{\"CF$Date\":\"2001-01-01T00:00:00Z\"}");
+	}
+
+TEST(shared_container_amplification) {                        /* a tiny file whose DAG expands to billions of nodes must fail fast */
+	/* object i is an array of two refs to object i+1: 2^N nodes when expanded */
+	enum { N = 30 };
+	Ob o[N + 1]; static unsigned char body[N + 1][3];
+	for (int i = 0; i < N; ++i) { body[i][0] = 0xA2; body[i][1] = (unsigned char)(i + 1); body[i][2] = (unsigned char)(i + 1); o[i].b = body[i]; o[i].n = 3; }
+	body[N][0] = 0x08; o[N].b = body[N]; o[N].n = 1;
+	cleanO Data d = build(o, N + 1, 0);
+	/* loading the shared structure is fine; writing it as XML or JSON must stop at PLIST_MAX_NODES */
+	cleanO Obj r = LB(d, PLIST_Binary);
+	if (r) { CHECK(!W(r, PLIST_Json)); CHECK(!W(r, PLIST_Apple)); }
+	}
+
+int main(void) {
+	RUN(valid_minimal);
+	RUN(rejects_bad_structure);
+	RUN(truncation_never_crashes);
+	RUN(byte_flips_never_crash);
+	RUN(utf16_strings_swap_bytes);
+	RUN(binary_options);
+	RUN(date_edges);
+	RUN(shared_container_amplification);
+	SUMMARY();
+	}
