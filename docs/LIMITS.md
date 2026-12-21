@@ -1,0 +1,48 @@
+# Limits and untrusted input
+
+Coda-P is built to load files you did not write. Malformed input fails with an error; it should never crash, hang or leak.
+This page lists the limits that make that true, and the one known way a hostile file can still cost you time.
+
+## Limits
+
+The names of these limits (`PLIST_MAX_NODES`, `PLIST_MAX_SHARE`, `MAX_PLEVEL`) are private to the library since 4.1.
+
+| Limit | Value | What happens |
+|---|---|---|
+| Size of a file or of written output | 16 MiB (`CodaMaxSize`, `0xFFFFFF`) | Loading or saving fails with an error. A block you pass to a `*_FromBlock` loader is not capped here, so check its size yourself |
+| Nesting depth of containers | 100 (99 levels load; the 100th fails) | Fails with "too many levels" (also catches cycles when saving) |
+| Nodes visited by an XML or JSON writer | 1,048,576 | Fails with "more than ... nodes; shared containers expanding?" |
+| References to one shared object while loading binary | 60,000 | Further references are copies instead of shares |
+| Integer value | -(2^64-1) to 2^64-1 | A JSON integer outside the range fails to load (it is never rounded). See [Formats](FORMATS.md) |
+| A single `Data` written as XML or JSON | about 12 MB | The base64 text would pass 16 MiB, so the write fails |
+
+Why the node limit exists: a binary plist can refer to the same container many times. An array whose two items are both the next array,
+repeated 40 levels deep, is 244 bytes on disk and 2^40 nodes as text. The binary loader keeps it small by sharing, and the text writers stop at the node limit.
+
+Why the share limit exists: Coda-C reference counts are 16 bits and saturate at 65,535, and an object at the limit is never freed.
+Capping sharing below that means a loaded plist can always be freed completely.
+
+## Rules for untrusted files
+
+1. Load with `PLIST_Stricter` if you only need standards-conforming files; sloppy input is then an error instead of being tolerated.
+2. Restrict the format set to what you expect: `CodaP_Load(path, PLIST_Json | PLIST_Stricter)`.
+3. Check every return value. Loaders return `NULL` on any error.
+4. Do not save a loaded plist into a different format without a size check if memory or time matter. A small binary file can expand a lot as text; the node limit bounds it, not to zero.
+5. Run the loader on a copy you can discard. Loading does not modify the file.
+
+## Known: dictionary hash flooding
+
+Dictionary lookup uses an unseeded hash (in Coda-C). Keys can be chosen so that they all land in one bucket, which makes inserting n keys cost about n squared.
+Measured on a 2026 build (Coda-P 3.8d, Coda-C 4.3e):
+
+| Colliding keys | File size | JSON load | Binary write |
+|---|---|---|---|
+| 16,384 | 1.0 MB | 0.75 s | 1.6 s |
+| 65,536 | 4.8 MB | 17 s | 42 s |
+
+Random keys of the same size load in about 10 ms. A file near the 16 MiB limit could occupy a core for minutes.
+If you load plists from the network, apply a timeout or a smaller size cap of your own (the library has no per-load time limit). Report any hang that is not this one.
+
+## Reporting a vulnerability
+
+See [SECURITY.md](../SECURITY.md). Do not open a public issue.

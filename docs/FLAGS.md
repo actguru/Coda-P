@@ -1,0 +1,89 @@
+# Flags
+
+Every loader and writer takes a `uhuge` (unsigned 64-bit, `unsigned long long`) flag word. Before 4.1 it was a signed `huge`; callers that still pass a `huge` or `long long` compile unchanged. Combine flags with `|`.
+
+**The design rule: with no flags set you get the most flexibility.** Flags only narrow what loaders accept or
+change how writers format. A flag word of `0` loads any supported format with comments, single quotes and the other JSON5 allowances.
+
+## Layout
+
+| Bits | Group | Flags |
+|---|---|---|
+| 0-15 | Formats | `PLIST_Coda_C` (bit 0), `PLIST_Apple` (1), `PLIST_Binary` (2), `PLIST_Json` (3). Bits 4-15 are reserved. Mask: `PLIST_FORMATS` |
+| 16-23 | Common | `PLIST_Strict` (16), `PLIST_NoTrailing` (17), `PLIST_UnsortedDict` (18), `JSON_Pretty` (19). Bits 20-23 free |
+| 24-31 | XML options | `PLIST_NL4Leafs` (24), `PLIST_AddComputer` (25), `PLIST_Amp38` (26), `PLIST_NoEncoding` (27), `PLIST_NoDoctype` (28), `PLIST_NoPVersion` (29). Bits 30-31 free |
+| 32-39 | JSON options | `JSON_HTML` (32), `JSON_NoEscapeSlash` (33), `JSON5_NoEscLF` (34). Bits 35-39 free |
+| 40-43 | Binary options | `BINARY_NoComp` (40), `BINARY_MaxComp` (41). Bits 42-43 free |
+| 44-50 | Other | `PLIST_ObjectStream` (44). Bits 45-50 free |
+| 51-62 | Chunk width | 12-bit number: `PList_chunk_set(n)` sets it, `PList_chunk(flags)` reads it |
+| 63 | Never used | Reserved; a set bit is rejected like any other unknown bit |
+
+`PLIST_KNOWN` is the mask of every flag that exists. **Any bit outside it makes every loader and writer fail** with
+`bad flags 0x... for ...`. That is deliberate: free bits are reserved for future formats and options, and an old library
+must not silently ignore a flag it does not understand.
+
+## Formats
+
+* **Loaders: the format bits are an allowed set.** `0` allows everything. `PLIST_Apple | PLIST_Json` allows only those two.
+  A file in another format is refused. `PList_FromBlock` also checks the root tag (`<plist>` means Apple, `<codalist>` means Coda-C) against the set.
+* **Writers: the format bit chooses the output.** A format-specific writer refuses a different format's bit.
+  `CodaP_toStream` and `CodaP_save` use the format bit to pick the writer, and write JSON if none is set.
+
+## Common flags
+
+| Flag | Loading | Saving |
+|---|---|---|
+| `PLIST_Strict` | JSON must be RFC 8259: no comments, single quotes, unquoted keys, trailing commas, raw control characters, bad escapes or unpaired surrogates. The special `CF$` encodings are not converted. XML comments are not skipped | JSON refuses `Data`, `DateString`, `HugeUID` and `Set` instead of encoding them. Apple XML refuses `null` and `Set` (it would otherwise write a `Set` as an array and `null` as `{ CF$Null : true }`) |
+| `PLIST_NoTrailing` | Anything but whitespace after the top-level value is an error. By default it is ignored. JSON still allows a trailing comment unless `PLIST_Strict` is also set; XML does not allow one | - |
+| `PLIST_Stricter` | `PLIST_Strict \| PLIST_NoTrailing` | Same as `PLIST_Strict` |
+| `PLIST_UnsortedDict` | - | Write dictionary keys in the order they were added. By default keys are sorted with `strcmp` |
+| `JSON_Pretty` | - | Indent JSON |
+
+`PLIST_Strict` does not imply `PLIST_NoTrailing`; use `PLIST_Stricter` for both.
+
+## XML options (writers)
+
+| Flag | Effect |
+|---|---|
+| `PLIST_NL4Leafs` | In a dictionary, put each leaf value on its own line below its key. `Data` always does this |
+| `PLIST_AddComputer` | Doctype reads `Apple Computer`, as old iTunes files did |
+| `PLIST_Amp38` | Write `&` as `&#38;` instead of `&amp;` |
+| `PLIST_NoEncoding` | Omit the `<?xml ...?>` declaration |
+| `PLIST_NoDoctype` | Omit the `<!DOCTYPE ...>` line |
+| `PLIST_NoPVersion` | Write `<plist>` instead of `<plist version="1.0">` |
+
+`PLIST_ITUNES` is `PLIST_UnsortedDict | PLIST_AddComputer | PLIST_Amp38`.
+
+## JSON options (writers)
+
+| Flag | Effect |
+|---|---|
+| `JSON_NoEscapeSlash` | Write `/` as is. By default it is written `\/` |
+| `JSON_HTML` | Escape `/` only after `<`, so `</script>` cannot end an HTML script block |
+| `JSON5_NoEscLF` | Write newlines inside strings as real newlines. The result is JSON5, not strict JSON |
+
+## Binary options (writers)
+
+By default the writer stores each distinct string and integer once and refers to it by index.
+`BINARY_NoComp` turns that off. `BINARY_MaxComp` also shares equal booleans, reals, data, floats and nulls.
+
+## Other
+
+* `PLIST_ObjectStream`: the output stream is a Coda-C object that responds to `oPrintf`, not a `FILE *`. The `*_save` functions set it for you.
+* **Chunk width** (`PList_chunk_set(n)`): wrap `Data` base64 text after `n` characters per line. `0`, the default, does not wrap.
+  The field is 12 bits, so `n` is 0 to 4095, and it is read only from bits 51-62, so option bits never change line lengths.
+
+## Presets
+
+    PLIST_Stricter                     /* reject sloppy input */
+    PLIST_Apple | PLIST_ITUNES         /* iTunes-style XML */
+    PLIST_Json | JSON_Pretty           /* readable JSON */
+    PLIST_Binary | BINARY_MaxComp      /* smallest bplist */
+
+## Checking flags in your own code
+
+    PList_hasReserved(f)    /* true if f has a bit outside PLIST_KNOWN */
+    PList_formats(f)        /* the format bits of f */
+    PList_oneFormat(f)      /* true if exactly one format bit is set */
+
+Keep flag variables `uhuge` (or `unsigned long long`). The enumerators are 64-bit constants, which C23 allows and earlier GNU C accepts as an extension, so a strict `-std=c99 -pedantic` build may warn about them.
