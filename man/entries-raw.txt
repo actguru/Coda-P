@@ -1,0 +1,317 @@
+# Coda-P reference entries for the names coda-p.h declares only under #if CODA_C_RAW.  Same format as entries.txt.
+# Built by 'make man-raw' into a separate archive (coda-p-raw-man3.txtar) and docs/REFERENCE-RAW.md.
+#nodoc: ToInfo CodaInfoValue CodaEqualsValue codaValue cs_sort
+
+@cc_isCap
+names: cc_isCap cc_isLow cc_isAlpha cc_is09 cc_isWhite
+group: Characters
+summary: classify a character
+see: cc_toCap cc_pos
+description:
+  Tests the character {c} in the C locale, for ASCII only. cc_isCap() is true for `A` to `Z`, cc_isLow() for `a` to `z`, cc_isAlpha() for either, cc_is09() for `0` to `9`, and cc_isWhite() for space, tab, newline, return and form feed. A byte of 128 or more is never a letter or digit.
+returns:
+  True or false.
+example:
+  printf("%d %d %d %d\n", cc_isCap('Q'), cc_isAlpha('7'), cc_is09('7'), cc_isWhite('\t'));
+expect:
+  1 0 1 1
+
+@cc_toCap
+names: cc_toCap cc_toLow
+group: Characters
+summary: change the case of a character
+see: cc_isCap
+description:
+  cc_toCap() returns {c} as an upper-case letter if it is `a` to `z`, and cc_toLow() returns it as lower case if it is `A` to `Z`. Any other value is returned unchanged.
+returns:
+  The converted character.
+
+@cc_pos
+names: cc_pos cc_posCap cc_revPos cc_inString
+group: Characters
+summary: find a character in a string
+see: cs_pos
+usage:
+  cc_pos(c, str)
+  cc_posCap(c, str)
+  cc_revPos(c, str)
+  cc_inString(c, str)
+description:
+  cc_pos() returns the index of the first {c} in {str}. cc_posCap() does the same without regard to case. cc_revPos() returns the index of the last {c}. cc_inString() is true if {c} occurs in {str}.
+returns:
+  The index, or -1 if {c} is not found. cc_inString() returns true or false.
+example:
+  printf("%d %d %d %d\n", cc_pos('l', "hello"), cc_posCap('L', "hello"), cc_revPos('l', "hello"), cc_pos('z', "hello"));
+expect:
+  2 2 3 -1
+
+@cs_prefix
+names: cs_prefix cs_prefixCap cs_exactCap
+group: Strings
+summary: test the start or whole of a string
+see: cs_pos cc_toCap
+description:
+  cs_prefix() is true if {str} starts with {key}. cs_exactCap() is true if the two strings are equal without regard to case. cs_prefixCap() ignores case too. Case is folded for ASCII letters only.
+returns:
+  True or false.
+example:
+  printf("%d %d %d\n", cs_prefix("he", "hello"), cs_prefixCap("HE", "hello"), cs_exactCap("HELLO", "hello"));
+expect:
+  1 1 1
+
+@cs_pos
+names: cs_pos cs_posCap cs_inString
+group: Strings
+summary: find a string in a string
+see: cc_pos cs_prefix
+usage:
+  cs_pos(key, str)
+  cs_posCap(key, str)
+  cs_inString(key, str)
+description:
+  cs_pos() returns the index of the first place {key} occurs in {str}. cs_posCap() ignores case. cs_inString() is true if {key} occurs. An empty {key} is never found.
+returns:
+  The index, or -1 if {key} is not found.
+example:
+  printf("%d %d %d\n", cs_pos("lo", "hello"), cs_posCap("LO", "hello"), cs_pos("", "hello"));
+expect:
+  3 3 -1
+
+@cs_copy
+group: Strings
+summary: copy a string
+description:
+  Copies {sour}, with its terminating zero, to {dest}. {dest} must have room for it. Unlike strcpy(3) it is safe when {dest} is before {sour} in the same buffer.
+returns:
+  Nothing.
+
+@cs_toInt4
+names: cs_toInt4 cs_toReal
+group: Strings
+summary: convert text to a number
+see: Huge2_FromString
+description:
+  cs_toInt4() reads a decimal integer from {string} as strtol(3) does, and cs_toReal() reads a floating point number as strtod(3) does. Neither reports an error: text that is not a number gives 0.
+returns:
+  The number.
+
+@uc_codes
+names: uc_codes uc_count uc_faults uc_scan
+group: Unicode
+summary: count the characters in UTF-8 text
+see: u2_codes uc_ToU2 u2_ToUc
+description:
+  These functions walk UTF-8 text. A character that is not valid UTF-8 counts as one code, and is called a fault.
+
+  uc_codes() returns the number of codes in the zero-terminated {ustr}. uc_faults() returns the number of faults. uc_count() returns the number of bytes taken by the first {codes} codes.
+
+  uc_scan() does all of this at once. It reads {lenOrNeg1} bytes, or up to the terminating zero if that is -1, and stops after {codes} codes if {codes} is not negative. It returns the number of codes, sets {counter} to the number of bytes read and {faults} to the number of faults. {counter} and {faults} can be NULL.
+returns:
+  The count of codes, bytes or faults as described.
+example:
+  char *s = "a\xC3\xA9\xE2\x82\xAC";
+  printf("%d %d %d\n", uc_codes(s), uc_count(s, 2), uc_faults("ab\xFF"));
+expect:
+  3 3 1
+
+@u2_codes
+names: u2_codes u2_count u2_scan
+group: Unicode
+summary: count the characters in UTF-16 text
+see: uc_codes u2_ToUc Short_Value
+description:
+  These work like the UTF-8 functions uc_codes(), uc_count() and uc_scan(), on text made of 16-bit units. A surrogate pair counts as one code, and a lone surrogate is a fault. u2_count() returns a number of units, not bytes.
+returns:
+  The count of codes or units as described.
+
+@uc_encode
+names: uc_encode u2_encode u4_encode
+group: Unicode
+summary: write one code in UTF-8, UTF-16 or UTF-32
+see: uN_Convert uc_ToU2
+description:
+  An encoder writes the code point {value} (up to 0x1FFFFF) at {ptr} and returns the pointer just after what it wrote. uc_encode() writes 1 to 4 bytes of UTF-8, u2_encode() writes 1 or 2 16-bit units of UTF-16 and u4_encode() writes one 32-bit unit.
+
+  If {ptr} is NULL the encoder writes nothing. It returns the class of the text it makes ([Char], [Short] or [Int4]) when {value} is 0, and {context} otherwise. uN_Convert() uses this to allocate its result.
+returns:
+  The pointer after the code, as described.
+example:
+  char buf[8];
+  char *end = uc_encode(buf, 0x20AC, NULL);
+  printf("%d %02x %02x %02x\n", (int)(end - buf), (unsigned char)buf[0], (unsigned char)buf[1], (unsigned char)buf[2]);
+expect:
+  3 e2 82 ac
+
+@uN_Convert
+group: Unicode
+summary: convert text between UTF-8, UTF-16 and UTF-32
+see: uc_ToU2 u2_ToUc uc_encode
+description:
+  The general converter behind uc_ToU2() and its relatives. {isizeN} is the size in bytes of the input unit: 1, 2 or 4. {uNstr} holds {countOrNeg1} units, or ends at a zero unit if that is -1. Each code is written with {encoder}, one of uc_encode(), u2_encode() or u4_encode(), to a new object that is zero-terminated.
+
+  A byte that is not valid UTF-8, or a lone surrogate, is a fault. It is converted as the code with the same number, for example the byte 0xFF becomes U+00FF, and counted. If {faults} is not NULL it is set to the number of faults.
+returns:
+  A new [Char], [Short] or [Int4] as the encoder says, that the caller must release with freeO(), or NULL on error.
+
+@uc_ToU2
+names: uc_ToU2 uc_ToU4 u2_ToUc u2_ToU4 u4_ToUc u4_ToU2
+group: Unicode
+summary: convert text between UTF-8, UTF-16 and UTF-32
+see: uN_Convert uc_codes
+description:
+  The name says the conversion: `uc` is UTF-8 in a [Char], `u2` is UTF-16 in a [Short] and `u4` is UTF-32 in an [Int4]. So uc_ToU2() converts UTF-8 to UTF-16, and u4_ToUc() converts UTF-32 to UTF-8. The input has {countOrNeg1} units, or ends at a zero unit if that is -1. The result is zero-terminated.
+
+  Invalid input is converted as described for uN_Convert() and counted in {faults}, which can be NULL.
+returns:
+  A new [Short], [Int4] or [Char] that the caller must release with freeO().
+example:
+  int faults;
+  cleanO Short u = uc_ToU2("a\xF0\x9F\x98\x80", -1, &faults);
+  printf("%d units, %d faults, first %04x\n", Short_length(u), faults, u[0]);
+expect:
+  3 units, 0 faults, first 0061
+
+@file_size
+names: file_size file_time
+group: Files
+summary: get the size or modified time of a file
+see: file_typeCode Data_FromFile
+description:
+  file_size() returns the size in bytes of the file at {path}. file_time() returns its last modification time as seconds since 1970. Both follow symbolic links.
+returns:
+  The value, or -1 if the file cannot be examined.
+example:
+  printf("%lld\n", (long long)file_size("/nonexistent/x"));
+expect:
+  -1
+
+@file_typeCode
+names: file_typeCode file_type file_lsType
+group: Files
+summary: get the kind of a file
+see: file_size
+usage:
+  file_typeCode(path, reportlinks)
+  file_type(path)
+  file_lsType(path)
+description:
+  Returns a letter for the kind of file at {path}: `-` regular file, `d` directory, `l` symbolic link, `c` character device, `b` block device, `p` pipe, `s` socket, `u` anything else, and `?` if it does not exist or cannot be examined. A symbolic link is reported as `l` only if {reportlinks} is true. Otherwise the link is followed. file_type() is file_typeCode() with {reportlinks} false and file_lsType() with it true.
+returns:
+  The letter, as an int.
+example:
+  printf("%c %c\n", file_type("/"), file_type("/nonexistent/x"));
+expect:
+  d ?
+
+@file_read
+names: file_read file_write file_putc
+group: Files
+summary: read or write a FILE
+see: FileMem_Open
+usage:
+  file_read(is, buf, nel)
+  file_write(os, buf, nel)
+  file_putc(os, cc)
+description:
+  Macros for fread(3), fwrite(3) and fputc(3) with the element size 1. They are used the same way on a `FILE *`.
+returns:
+  As for the C functions: file_read() and file_write() return the number of bytes transferred.
+
+@cc_count
+group: Characters
+summary: count a character in a string
+see: cc_pos
+description:
+  Counts how many times {c} occurs in {str}.
+returns:
+  The count.
+
+@cs_cap
+names: cs_cap cs_low
+group: Strings
+summary: change the case of a string in place
+see: cc_toCap
+description:
+  cs_cap() changes every `a` to `z` in {str} to upper case. cs_low() changes every `A` to `Z` to lower case. Other characters are left alone.
+returns:
+  {str}.
+example:
+  char s[] = "Hello";
+  cs_cap(s);
+  printf("%s ", s);
+  cs_low(s);
+  printf("%s\n", s);
+expect:
+  HELLO hello
+
+@cs_ccChange
+group: Strings
+summary: replace one character with another in a string
+see: cs_rmc
+description:
+  Changes every {f} in {str} to {t}.
+returns:
+  Nothing.
+
+@cs_reverse
+group: Strings
+summary: reverse a string in place
+see: cs_cap
+description:
+  Reverses the bytes of {a}. It does not know about UTF-8, so a multi-byte character is reversed too.
+returns:
+  Nothing.
+
+@cs_rmc
+group: Strings
+summary: remove a character from a string
+see: cs_ccChange
+description:
+  Removes every {c} from {a}, in place.
+returns:
+  The number of characters removed.
+example:
+  char s[] = "a-b-c";
+  int n = cs_rmc(s, '-');
+  printf("%s %d\n", s, n);
+expect:
+  abc 2
+
+@cs_sortCap
+group: Strings
+summary: compare two strings without regard to case
+see: cs_exactCap Array_sort2
+description:
+  Compares {s1} and {s2} byte by byte, folding ASCII letters to upper case, as strcmp(3) does otherwise. It can be used to sort strings, wrapped in a function with the type that Array_sort2() needs.
+returns:
+  A number below 0, 0 or above 0 as {s1} sorts before, equal to or after {s2}.
+
+@cs_leftTrim
+names: cs_leftTrim cs_rightTrim cs_trim
+group: Strings
+summary: remove white space from the ends of a string
+see: cc_isWhite
+description:
+  cs_leftTrim() removes white space from the start of {str}, cs_rightTrim() from the end and cs_trim() from both, all in place. White space is as for cc_isWhite().
+returns:
+  Nothing.
+example:
+  char s[] = "  hi there \n";
+  cs_trim(s);
+  printf("[%s]\n", s);
+expect:
+  [hi there]
+
+@cs_suffix
+names: cs_suffix cs_suffixCap
+group: Strings
+summary: test the end of a string
+see: cs_prefix
+description:
+  cs_suffix() is true if {str} ends with {key}. It is false for an empty {key}. cs_suffixCap() ignores case. Case is folded for ASCII letters only.
+returns:
+  True or false.
+example:
+  printf("%d %d %d\n", cs_suffix("lo", "hello"), cs_suffixCap("LO", "hello"), cs_suffix("", "hello"));
+expect:
+  1 1 0
