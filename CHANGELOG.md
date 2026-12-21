@@ -3,7 +3,7 @@
 
 ============================================================
 
-## 4.1 (2026-12-19) CURRENT TEST VERSION
+## 4.1 (2026-12-19) CURRENT VERSION
  
 ### 🟢 Unsigned flags, fixes, tests
 
