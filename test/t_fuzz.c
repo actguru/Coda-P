@@ -1,5 +1,6 @@
 /* Mutation fuzzer.  Takes valid documents in every format, damages them, then loads each with random flags and
-   writes whatever loads in every format.  Passes if nothing crashes, trips a sanitizer, leaks an object or hangs.
+   writes whatever loads in every format.  Passes if nothing crashes, trips a sanitizer, leaks an object or hangs, and what
+   was saved as YAML, TOML or NeXTSTEP loads again.
    Usage: t_fuzz [seconds] [seed].  Fixed seed by default, so a failure repeats; `make fuzz FUZZ=600` for a long run. */
 #include "test.h"
 #include <time.h>
@@ -13,18 +14,37 @@ static const char *seeds[] = {
 	"{\"long\":\"0123456789012345678901234567890123456789012345678901234567890123456789\",\"dup\":[\"s\",\"s\",\"s\"]}",
 	};
 
-static Data W2(Obj o, huge f) { return W(o, f); }
+/* What the writers of the newer formats never produce: anchors, merges, block and flow text, comments, dotted keys, bare words. */
+static const struct { huge fmt; const char *text; } texts[] = {
+	{ PLIST_Json, "// c\n{a:'\\x41\\v\\0\\\n',\xC2\xA0\\u0061_$b\\u20ac:[\v-0x10,\f-0xFFFFFFFFFFFFFFFFFF,+1,.5,5.,0xFF,-Infinity,NaN,],/* c */'c':\"\\\r\n\\x00\\\xE2\x80\xA8\",\xEF\xBB\xBF" "d\xE3\x80\x80:true\xE2\x80\x83,}" },
+	{ PLIST_Yaml, "%YAML 1.2\n--- # start\na: &x {k: 1, l: [~, yes, 0x1F, .inf, 1e3]}\nb:\n  <<: *x\n  m: |+\n    one\n     two\n\n  n: >-\n    folded\n    text\n"
+		"? c\n: - *x\n  - - 'it''s'\n    - \"\\u00e9\\x41\\\n      z\"\nd: !!binary AQID\ne: !!str 5\nf: 2001-01-01T00:00:00Z\n...\n" },
+	{ PLIST_Yaml, "- plain text\n  on two lines\n- [a, b: c, \"d\": e, {f, g: }]\n- |2\n    x\n- *none\n" },
+	{ PLIST_Toml, "# comment\na = 1_000\nb.c.\"d e\" = 0xFF\n[t.u]\nx = 1979-05-27T07:32:00Z\ny = [1.5, -inf, 'lit', \"\\u00e9\\n\", { p = 1, q.r = true }, ]\n"
+		"[[arr]]\ns = \"\"\"\nmany \\\n   lines\"\"\"\n[[arr]]\ns = '''raw '' text'''\n[arr.sub]\nk = 0b101\n" },
+	{ PLIST_NextStep, "// !$*UTF8*$!\n{ /* c */ a = b; \"c d\" = (1, \"x\\n\\U00e9\\101\", <0102 0a0b>, ); e = { f = path/to.c; }; 'g' = \"\"; }\n" },
+	};
+
+static Data W2(Obj o, huge f) {
+	cleanO FileMem fm = FileMem_Open(NULL);
+	if (!CodaAny_toStream(fm, o, PLIST_ObjectStream | f)) return NULL;
+	return FileMem_ToData(fm);
+	}
 
 int main(int argc, char **argv) {
 	double secs = argc > 1 ? atof(argv[1]) : 20; if (argc > 2) rs ^= (unsigned long long)atoll(argv[2]) * 0x9E3779B97F4A7C15ULL;
-	huge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json, PLIST_Binary | BINARY_NoComp, PLIST_Binary | BINARY_MaxComp, PLIST_Json | JSON_Pretty };
-	enum { NF = 7, NS = 3 };
+	huge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json, PLIST_Binary | BINARY_NoComp, PLIST_Binary | BINARY_MaxComp, PLIST_Json | JSON_Pretty,
+		PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_CSource };
+	static const char *names[] = { "Apple XML", "Coda XML", "binary", "JSON", "binary", "binary", "JSON", "YAML", "TOML", "NeXTSTEP" };
+	enum { NF = 11, NLOAD = 10, NNEW = 7, NS = 3, NT = sizeof texts / sizeof *texts };   /* NLOAD: C source is only saved.  From NNEW on: the newer formats */
 	huge before = Object_Counter;
-	Data corpus[NS * NF]; int nc = 0;
+	Data corpus[NS * NF + NT]; int nc = 0;
 	for (int s = 0; s < NS; ++s) { Obj o = L(seeds[s], PLIST_Json); if (!o) { printf("seed %d does not load\n", s); return 1; }
-		for (int f = 0; f < NF; ++f) { Data d = W2(o, fmts[f]); if (d) corpus[nc++] = d; } freeO(o); }
+		for (int f = 0; f < NLOAD; ++f) { Data d = W2(o, fmts[f]); if (d) corpus[nc++] = d; } freeO(o); }
+	for (int t = 0; t < NT; ++t) corpus[nc++] = Data_NewBlock(0, (int)strlen(texts[t].text), (pointer)texts[t].text);
 	huge flagpool[] = { 0, PLIST_Strict, PLIST_Stricter, PLIST_NoTrailing, PLIST_Json, PLIST_Apple, PLIST_Binary, PLIST_Coda_C,
-		PLIST_Apple | PLIST_Coda_C, PLIST_Binary | PLIST_Json, PLIST_Json | PLIST_Strict };
+		PLIST_Apple | PLIST_Coda_C, PLIST_Binary | PLIST_Json, PLIST_Json | PLIST_Strict,
+		PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_Yaml | PLIST_Strict, PLIST_Yaml | PLIST_NoTrailing, PLIST_Yaml | PLIST_Json, PLIST_Toml | PLIST_NextStep };
 	clock_t t0 = clock(); long loads = 0, ok = 0, bad = 0;
 	while ((double)(clock() - t0) / CLOCKS_PER_SEC < secs) {
 		Data base = corpus[rnd() % nc]; int n = (int)sizeO(base);
@@ -40,9 +60,14 @@ int main(int argc, char **argv) {
 			}
 		if (getenv("FUZZ_DUMP")) { FILE *df = fopen(getenv("FUZZ_DUMP"), "wb"); fwrite(m, 1, mn, df); fclose(df); }   /* for finding the input behind a sanitizer report */
 		huge fl = flagpool[rnd() % (sizeof flagpool / sizeof *flagpool)];
-		Obj r = CodaP_FromBlock(mn, m, fl); ++loads;
+		Obj r = CodaAny_FromBlock(mn, m, fl); ++loads;
 		if (r) { ++ok;
-			for (int f = 0; f < NF; ++f) { Data d = W2(r, fmts[f]); if (d) { Obj r2 = CodaP_FromBlock((int)sizeO(d), d, 0); if (r2) freeO(r2); freeO(d); } }
+			for (int f = 0; f < NF; ++f) { Data d = W2(r, fmts[f]); if (!d) continue;
+				if (f < NLOAD) { Obj r2 = CodaAny_FromBlock((int)sizeO(d), d, f < NNEW ? 0 : fmts[f]);
+					if (!r2 && f >= NNEW) r2 = CodaAny_FromBlock((int)sizeO(d), d, fmts[f] | PLIST_Strict);   /* {CF$Date: any text}, which only a strict load keeps */
+					if (!r2 && f >= NNEW && !bad++) printf("  FAIL: load %ld: the saved %s does not load: %s\n", loads, names[f], OError() ? OError() : "?");
+					freeO(r2); }
+				freeO(d); }
 			freeO(r); }
 		free(m);
 		OErrorSet(NULL);

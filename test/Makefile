@@ -11,8 +11,8 @@ SAN   ?= -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-
 CC    ?= cc
 FUZZ  ?= 20
 CFLAGS += -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter $(SAN) -I.. -I$(CODAC)
-LIBS   = -lm
-TESTS  = t_flags t_json t_xml t_bplist t_roundtrip t_limits t_misc t_utf8
+LIBS   = -lm -lpthread
+TESTS  = t_flags t_json t_xml t_bplist t_roundtrip t_limits t_misc t_utf8 t_threads t_yaml t_toml t_nextstep t_csource t_detect
 BUILD  = build
 # Quiet by default: one short line per compile.  V=1 shows the full command.
 ifeq ($(V),1)
@@ -41,6 +41,7 @@ $(BUILD)/coda-p.o: ../coda-p.c ../coda-p.h
 	@mkdir -p $(BUILD)
 	$(ECHO_CC)
 	$(Q)$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD)/t_csource: csource_sample.c
 $(BUILD)/%: %.c test.h $(BUILD)/coda-c.o $(BUILD)/coda-p.o
 	$(ECHO_CC)
 	$(Q)$(CC) $(CFLAGS) $< $(BUILD)/coda-p.o $(BUILD)/coda-c.o -o $@ $(LIBS)

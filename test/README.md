@@ -1,6 +1,6 @@
 # Coda-P tests
 
-Self-contained C tests for the Coda-P loaders and writers (Apple XML, Coda-C XML, binary plist, JSON/JSON5).
+Self-contained C tests for the Coda-P loaders and writers (Apple XML, Coda-C XML, binary plist, JSON/JSON5, YAML, TOML, NeXTSTEP text) and the C source writer.
 They build the real `coda-c.c` and `../coda-p.c` with AddressSanitizer and UBSan. Any memory error or
 undefined behavior stops the run, and each test also fails if it leaves Coda-C objects alive (`Object_Counter`).
 
@@ -28,16 +28,25 @@ set `CODAC=/path/to/Coda-C` to use another copy.  The sanitizers need a gcc or c
 |---|---|
 | `t_flags.c` | The 64-bit flag layout, the allowed-format sets, reserved and sign bits, wrong or doubled format bits on writers, `PList_lastLoadType`, `Strict` vs `NoTrailing` vs `Stricter`, the chunk-width field. |
 | `t_json.c` | About 90 JSON and JSON5 inputs with the exact output expected, `PLIST_Strict` leniency rules, `CF$` dictionaries, writer options, depth limit, NaN refusal. |
-| `t_xml.c` | Apple and Coda-C XML: values, entities, CDATA, base64 with white space, malformed documents, dialect checks, writer layout and escaping, top-level null. |
-| `t_bplist.c` | Hand-built binary plists (cycles, bad references, huge counts, truncated reals, bad dates), every truncation and a sweep of byte flips of a valid file, UTF-16 strings, compression options, 2^30 shared-container expansion. |
+| `t_xml.c` | Apple and Coda-C XML: values, entities, CDATA, base64 with white space, malformed documents, dialect checks, writer layout and escaping, top-level null. Every byte from 1 to 255 in values and keys: Coda-C XML keeps them all, the other formats refuse what is not UTF-8. |
+| `t_bplist.c` | Hand-built binary plists (cycles, bad references, huge counts, truncated reals, bad dates), every truncation and a sweep of byte flips of a valid file, UTF-16 strings, compression options, 2^30 shared-container expansion, dictionary keys that are not strings. |
 | `t_roundtrip.c` | Seeded random object graphs through every writer and back. XML and binary must match exactly. JSON is lossy by design, so it is checked for stability after one reload. |
-| `t_limits.c` | `PLIST_MAX_NODES`, the 16 MiB output and file limits, `PLIST_MAX_SHARE`, `MAX_PLEVEL`, and the integer range (-(2^64-1) to 2^64-1 in every format, wider values refused). |
-| `t_utf8.c` | UTF-8 validation: the scanner against a reference validator (every 1- and 2-byte string, boundary bytes for 3 and 4), and JSON and XML refusing overlong forms, surrogates and values above U+10FFFF. |
-| `t_misc.c` | `Data_base64encode`/`decode` edge cases and all lengths 0 to 300, `FileMem`, `Array_ToData`, saving and loading files in all formats, null at the top level in every format, error reporting. |
-| `t_fuzz.c` | Damages valid documents of every format, loads them with random flag sets, rewrites whatever loads in all formats. Passes if nothing crashes, leaks or trips a sanitizer. Seeded, so a failure repeats (`t_fuzz SECONDS SEED`). `FUZZ_DUMP=file` keeps the input being tried, for finding the cause of a sanitizer report. |
+| `t_limits.c` | `PLIST_MAX_NODES`, the 16 MiB output and file limits, `PLIST_MAX_SHARE`, `MAX_PLEVEL`, and the integer range (-(2^64-1) to 2^64-1 in every format, wider values refused). Also the binary loader's node and text limits, the binary writer's node limit, JSON strings that escaping makes too long, and a dictionary with too many keys. |
+| `t_utf8.c` | UTF-8 validation: the scanner against a reference validator (every 1- and 2-byte string, boundary bytes for 3 and 4), and JSON and Apple XML refusing overlong forms, surrogates and values above U+10FFFF. |
+| `t_threads.c` | Eight threads doing the first load of a process at the same moment, in 200 new processes for each of Apple XML, Coda-C XML, JSON, YAML, TOML and NeXTSTEP text. |
+| `t_yaml.c` | YAML inputs with the exact result, each also written as YAML and loaded again; the layout the writer makes, words that need quotes, dates, anchors, merges, limits and random round trips. |
+| `t_toml.c` | The same for TOML: 1.0 and 1.1 rules, dates, tables that are defined twice, the order of keys and tables. |
+| `t_nextstep.c` | The same for NeXTSTEP text: Xcode's layout and quotes, `.strings` files, GNUstep's typed values, escapes. |
+| `t_csource.c` | The C source writer. `csource_sample.c` is its output; it is compiled into the test, and what it makes is compared with the original. After a change that is meant to alter the text, run `build/t_csource csource_sample.c`. |
+| `t_detect.c` | Which format `CodaAny_Detect` picks for a table of texts and for the output of every writer, and the format flags of the `CodaAny_` functions. |
+| `t_misc.c` | `Data_base64encode`/`decode` edge cases and all lengths 0 to 300, `FileMem`, `Array_ToData`, saving and loading files in all formats, null at the top level in every format, error reporting, failed writes, long pieces from `Char_Split`, and numbers under a comma-decimal locale, also while another thread keeps calling `setlocale()`. |
+| `t_fuzz.c` | Damages valid documents of every format, loads them with random flag sets, rewrites whatever loads in all formats. Passes if nothing crashes, leaks or trips a sanitizer, and if what was saved as YAML, TOML or NeXTSTEP text loads again. Seeded, so a failure repeats (`t_fuzz SECONDS SEED`). `FUZZ_DUMP=file` keeps the input being tried, for finding the cause of a sanitizer report. |
 
 ## Notes
 
+* The locale tests in `t_misc.c`, `t_yaml.c`, `t_toml.c`, `t_nextstep.c` and `t_csource.c` need a locale with a decimal comma, such as `de_DE.UTF-8`. Without one they print a note and are skipped.
+  On Debian and Ubuntu, `sudo locale-gen de_DE.UTF-8` installs it (package `locales`). `locale -a` lists what you have.
+* The full-disk checks in `t_misc.c` write to `/dev/full`, so they run on Linux only. A read-only stream covers failed writes elsewhere.
 * Tests that pin a current limitation say so in a comment (see `known_declaration_strictness` in `t_xml.c`). If you fix the
   limitation, the test fails on purpose, and you flip it.
 * Write directly with `PList_toStream`, `Json_toStream` or `ABin_toStream` to a `FileMem` only with `PLIST_ObjectStream` set.

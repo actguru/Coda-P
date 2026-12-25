@@ -34,7 +34,7 @@ static Obj gen(int depth,int utf){
 static int same(Obj a,Obj b,char *why){
 	if(t_isa(a,Dictionary)){ if(!t_isa(b,Dictionary)){ strcpy(why,"dict vs other"); return 0; }
 		int n=Dictionary_count(a); if(n!=Dictionary_count(b)){ sprintf(why,"dict count %d vs %d",n,Dictionary_count(b)); return 0; }
-		cleanO Pointer v=Dictionary_AllKeys(a); char **kv=(char**)v; for(int j=0;j<n;++j){ Obj x=Dictionary_subKey(a,kv[j]),y=Dictionary_subKey(b,kv[j]); if(!y){ sprintf(why,"key missing [%.30s]",kv[j]); return 0; } if(!same(x,y,why)) return 0; } return 1; }
+		cleanC Pointer v=Dictionary_AllKeysC(a); char **kv=(char**)v; for(int j=0;j<n;++j){ Obj x=Dictionary_subKey(a,kv[j]),y=Dictionary_subKey(b,kv[j]); if(!y){ sprintf(why,"key missing [%.30s]",kv[j]); return 0; } if(!same(x,y,why)) return 0; } return 1; }
 	if(t_isa(a,Array)){ if(!t_isa(b,Array)){ strcpy(why,"array vs other"); return 0; } int n=Array_count(a); if(n!=Array_count(b)){ strcpy(why,"array count"); return 0; } for(int j=0;j<n;++j) if(!same(Array_subInt(a,j),Array_subInt(b,j),why)) return 0; return 1; }
 	if(t_isa(a,DateString)){ if(!t_isa(b,DateString)&&!t_isa(b,Char)){ strcpy(why,"date vs other"); return 0; } if(strcmp((char*)a,(char*)b)){ sprintf(why,"date %s vs %s",(char*)a,(char*)b); return 0; } return 1; }
 	if(t_isa(a,Char)){ if(!t_isa(b,Char)){ strcpy(why,"string vs other"); return 0; } if(strcmp((char*)a,(char*)b)){ sprintf(why,"string differs [%.40s] vs [%.40s]",(char*)a,(char*)b); return 0; } return 1; }

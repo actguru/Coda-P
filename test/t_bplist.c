@@ -39,6 +39,32 @@ TEST(rejects_bad_structure) {
 	Ob trunc[] = { OB(0x23, 0x01) };                         CHECK_STR(BJ(trunc, 1, 0), "ERR");  /* real needs 8 bytes */
 	}
 
+TEST(dict_keys_must_be_strings) {                                /* object 0 loads the container (object 1) first, then the dictionary uses it as a key */
+	Ob arr[] = { OB(0xA2, 0x01, 0x02), OB(0xA1, 0x03), OB(0xD1, 0x01, 0x03), OB(0x09) };                          CHECK_STR(BJ(arr, 4, 0), "ERR");
+	Ob set[] = { OB(0xA2, 0x01, 0x02), OB(0xC1, 0x03), OB(0xD1, 0x01, 0x03), OB(0x09) };                          CHECK_STR(BJ(set, 4, 0), "ERR");
+	Ob dic[] = { OB(0xA2, 0x01, 0x02), OB(0xD1, 0x04, 0x03), OB(0xD1, 0x01, 0x03), OB(0x09), OB(0x51, 'k') };     CHECK_STR(BJ(dic, 5, 0), "ERR");
+	Ob fst[] = { OB(0xD1, 0x01, 0x02), OB(0xA1, 0x02), OB(0x09) };                                                CHECK_STR(BJ(fst, 3, 0), "ERR");   /* not loaded before */
+	Ob num[] = { OB(0xD1, 0x01, 0x01), OB(0x10, 0x07) };                                                          CHECK_STR(BJ(num, 2, 0), "ERR");
+	Ob shr[] = { OB(0xA3, 0x01, 0x01, 0x02), OB(0xA1, 0x03), OB(0xD1, 0x04, 0x01), OB(0x09), OB(0x51, 'k') };     CHECK_STR(BJ(shr, 5, 0), "[[true],[true],{\"k\":[true]}]");   /* sharing as a value is fine */
+	}
+
+TEST(strings_must_be_text) {                                     /* a NUL used to cut the string short, so two keys could become one */
+	Ob nul[] = { OB(0x53, 'a', 0, 'x') };                    CHECK_STR(BJ(nul, 1, 0), "ERR");
+	Ob end[] = { OB(0xA5, 0x01, 0x02, 0x03, 0x04, 0x05), OB(0x52, 'a', 0), OB(0x53, 'b', 0, 0), OB(0x62, 0, 'c', 0, 0), OB(0x51, 0), OB(0x61, 0, 0) };
+	CHECK_STR(BJ(end, 6, 0), "[\"a\",\"b\",\"c\",\"\",\"\"]");       /* at the end it is dropped, as before */
+	Ob ken[] = { OB(0xD1, 0x01, 0x02), OB(0x52, 'k', 0), OB(0x09) };                                          CHECK_STR(BJ(ken, 3, 0), "{\"k\":true}");
+	Ob mid[] = { OB(0x54, 'a', 0, 'x', 0) };                 CHECK_STR(BJ(mid, 1, 0), "ERR");
+	Ob n16[] = { OB(0x63, 0, 'a', 0, 0, 0, 'x') };           CHECK_STR(BJ(n16, 1, 0), "ERR");
+	Ob key[] = { OB(0xD2, 0x01, 0x02, 0x03, 0x03), OB(0x53, 'a', 0, 'x'), OB(0x53, 'a', 0, 'y'), OB(0x09) };   CHECK_STR(BJ(key, 4, 0), "ERR");
+	Ob k16[] = { OB(0xD1, 0x01, 0x02), OB(0x63, 0, 'a', 0, 0, 0, 'x'), OB(0x09) };                            CHECK_STR(BJ(k16, 3, 0), "ERR");
+	Ob bad[] = { OB(0x52, 'a', 0xE9) };                      CHECK_STR(BJ(bad, 1, 0), "ERR");   /* Latin-1 */
+	Ob ovl[] = { OB(0x52, 0xC0, 0x80) };                     CHECK_STR(BJ(ovl, 1, 0), "ERR");   /* overlong NUL */
+	Ob bky[] = { OB(0xD1, 0x01, 0x02), OB(0x51, 0xFF), OB(0x09) };                                            CHECK_STR(BJ(bky, 3, 0), "ERR");
+	Ob utf[] = { OB(0x52, 0xC3, 0xA9) };                     CHECK_STR(BJ(utf, 1, 0), "\"\xC3\xA9\"");   /* well-formed UTF-8 is not ASCII, but does no harm */
+	Ob emp[] = { OB(0xA2, 0x01, 0x02), OB(0x50), OB(0x60) }; CHECK_STR(BJ(emp, 3, 0), "[\"\",\"\"]");
+	Ob u16[] = { OB(0x62, 0, 'a', 0, 0xE9) };                CHECK_STR(BJ(u16, 1, 0), "\"a\xC3\xA9\"");
+	}
+
 TEST(truncation_never_crashes) {
 	cleanO Obj o = L("{\"a\":[1,2.5,\"x\",true],\"b\":{\"c\":\"\\u00e9\"}}", PLIST_Json);
 	cleanO Data d = W(o, PLIST_Binary);
@@ -107,6 +133,8 @@ TEST(shared_container_amplification) {                        /* a tiny file who
 int main(void) {
 	RUN(valid_minimal);
 	RUN(rejects_bad_structure);
+	RUN(dict_keys_must_be_strings);
+	RUN(strings_must_be_text);
 	RUN(truncation_never_crashes);
 	RUN(byte_flips_never_crash);
 	RUN(utf16_strings_swap_bytes);

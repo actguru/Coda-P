@@ -16,12 +16,12 @@ TEST(layout) {
 	CHECK(PList_oneFormat(PLIST_Json) && !PList_oneFormat(PLIST_Json | PLIST_Apple) && !PList_oneFormat(0));
 	CHECK(PList_formats(PLIST_Json | PLIST_Strict) == PLIST_Json);
 	CHECK(!PList_hasReserved(PLIST_KNOWN));
-	CHECK(PList_hasReserved(1LL << 5) && PList_hasReserved(BIT63) && PList_hasReserved(1LL << 20));
+	CHECK(PList_hasReserved(1LL << 8) && PList_hasReserved(BIT63) && PList_hasReserved(1LL << 20));
 	CHECK(!PList_hasReserved(PList_chunk_set(4095)));      /* the whole chunk field is legal */
 	}
 
 TEST(reserved_bits_rejected_by_loaders) {
-	long long bad[] = { 1LL << 5, 1LL << 15, 1LL << 20, 1LL << 30, BIT63 };
+	long long bad[] = { 1LL << 8, 1LL << 15, 1LL << 20, 1LL << 30, BIT63 };
 	for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
 		cleanO Obj a = L("{}", bad[i]);                  CHECK(!a);
 		cleanO Obj b = PList_FromBlock(strlen(APPLE), (pointer)APPLE, bad[i]);   CHECK(!b);
@@ -33,7 +33,7 @@ TEST(reserved_bits_rejected_by_loaders) {
 
 TEST(reserved_bits_rejected_by_writers) {
 	cleanO Obj o = L("{\"a\":1}", 0);
-	long long bad[] = { 1LL << 5, BIT63 };
+	long long bad[] = { 1LL << 8, BIT63 };
 	for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i)
 		for (long long f = PLIST_Coda_C; f <= (long long)PLIST_Json; f <<= 1) { cleanO Data d = W(o, f | bad[i]); CHECK(!d); }
 	}

@@ -81,6 +81,54 @@ TEST(shared_dictionary_limit) {                                   /* past PLIST_
 	if (more) { CHECK(Array_subInt(more, 0) == Array_subInt(more, 1)); freeO(more); }
 	}
 
+static Data chain(int levels, int refs, const void *leaf, int size) {  /* arrays of refs references to the next array (1-byte refs, 4-byte offsets); the last one refers to the leaf */
+	int total = 8 + levels * (6 + refs) + size + 4 * (levels + 1) + 32, p = 8, off[100];
+	Data d = newOC(Data, total); unsigned char *b = (unsigned char *)d; memset(b, 0, total); memcpy(b, "bplist00", 8);
+	for (int i = 0; i < levels; ++i) {
+		off[i] = p; b[p++] = 0xAF; b[p++] = 0x12; for (int s = 24; s >= 0; s -= 8) b[p++] = (unsigned char)(refs >> s);
+		memset(b + p, i + 1, refs); p += refs;
+		}
+	off[levels] = p; memcpy(b + p, leaf, size); p += size;
+	int tab = p;
+	for (int i = 0; i <= levels; ++i) for (int s = 24; s >= 0; s -= 8) b[p++] = (unsigned char)(off[i] >> s);
+	b[p + 6] = 4; b[p + 7] = 1; b[p + 15] = (unsigned char)(levels + 1);
+	for (int k = 0; k < 4; ++k) b[p + 28 + k] = (unsigned char)(tab >> (24 - 8 * k));
+	return d;
+	}
+
+static int refused_for(Data d, const char *why) {                 /* the load fails, and the message says why */
+	Obj r = ABin_FromBlock((int)sizeO(d), d, PLIST_Binary); if (r) { freeO(r); return 0; }
+	return OError() && strstr(OError(), why) != NULL;
+	}
+
+TEST(binary_loader_node_limit) {                                 /* the top array is a node too */
+	cleanO Data under = chain(1, PLIST_MAX_NODES - 1, "\x09", 1);
+	cleanO Obj r = ABin_FromBlock((int)sizeO(under), under, PLIST_Binary);  CHECK(r && Array_count(r) == PLIST_MAX_NODES - 1);
+	cleanO Data over = chain(1, PLIST_MAX_NODES, "\x09", 1);      CHECK(refused_for(over, "nodes"));
+	cleanO Data copies = chain(9, 120000, "\x09", 1);             CHECK(refused_for(copies, "nodes"));  /* 1 MB; each level doubles the copies */
+	}
+
+TEST(binary_loader_text_limit) {                                 /* one string or data object, referred to many times, is copied each time */
+	enum { N = 1000000 };
+	unsigned char *leaf = malloc(N + 6); memset(leaf, 'x', N + 6);
+	leaf[1] = 0x12; leaf[2] = 0; leaf[3] = (unsigned char)(N >> 16); leaf[4] = (unsigned char)(N >> 8); leaf[5] = (unsigned char)N;
+	leaf[0] = 0x5F; cleanO Data s = chain(1, 1000, leaf, N + 6);   CHECK(refused_for(s, "strings and data"));
+	leaf[0] = 0x4F; cleanO Data d = chain(1, 1000, leaf, N + 6);   CHECK(refused_for(d, "strings and data"));
+	leaf[2] = 0; leaf[3] = (unsigned char)((N / 2) >> 16); leaf[4] = (unsigned char)((N / 2) >> 8); leaf[5] = (unsigned char)(N / 2);
+	leaf[0] = 0x6F; cleanO Data u = chain(1, 1000, leaf, N + 6);   CHECK(refused_for(u, "strings and data"));
+	leaf[0] = 0x4F; cleanO Data ok = chain(1, 100, leaf, N + 6);
+	cleanO Obj r = ABin_FromBlock((int)sizeO(ok), ok, PLIST_Binary);  CHECK(r && Array_count(r) == 100);
+	free(leaf);
+	}
+
+TEST(binary_writer_node_limit) {                                 /* never write a file that the loader refuses */
+	cleanO Array a = newO(Array);
+	for (int i = 0; i < PLIST_MAX_NODES - 1; ++i) Array_addObject(a, NULL);
+	{ cleanO Data d = W(a, PLIST_Binary); CHECK(d); cleanO Obj r = d ? ABin_FromBlock((int)sizeO(d), d, PLIST_Binary) : NULL; CHECK(r); }
+	Array_addObject(a, NULL);
+	{ cleanO Data d = W(a, PLIST_Binary); CHECK(!d); }
+	}
+
 TEST(string_and_data_lengths_near_the_limit) {
 	char *s = malloc(1 << 20); memset(s, 'x', (1 << 20) - 1); s[(1 << 20) - 1] = 0;
 	cleanO Array a = newO(Array);
@@ -89,6 +137,115 @@ TEST(string_and_data_lengths_near_the_limit) {
 	cleanO Obj r = d ? ABin_FromBlock((int)sizeO(d), d, PLIST_Binary) : NULL;
 	CHECK(r && Array_count(r) == 4);
 	free(s);
+	}
+
+static Char filled(int n, int cc) { Char s = newOC(Char, n + 1); memset(s, cc, n); s[n] = 0; return s; }
+
+TEST(dictionary_with_too_many_keys) {                            /* the list of keys does not fit in one object: an error, not an exit */
+	cleanO Dictionary d = newO(Dictionary); char key[16];
+	for (int b = 0; b < 210; ++b) {                              /* a new value every 10,000 keys, so its reference count stays far below 65,535 */
+		cleanO Obj v = Bool_Value(1);
+		for (int i = 0; i < 10000; ++i) { snprintf(key, sizeof key, "%d", b * 10000 + i); Dictionary_setKey(d, key, v); }
+		}
+	huge fmts[] = { PLIST_Apple, PLIST_Json };                   /* binary is refused too, but takes 15 seconds to get there */
+	for (int f = 0; f < 2; ++f) { OErrorSet(NULL); cleanO Data out = W(d, fmts[f]); CHECK(!out); CHECK(OError() != NULL); }
+	}
+
+TEST(json_string_escapes_near_the_limit) {                       /* an escape can make a string 6 times longer: too long is an error, not an exit */
+	huge json = PLIST_Json;
+	cleanO Char ctl = filled(2800000, 1);    { cleanO Data d = W(ctl, json); CHECK(!d); CHECK(OError() && strstr(OError(), "limit")); }
+	cleanO Char quo = filled(9000000, '"');  { cleanO Data d = W(quo, json); CHECK(!d); }
+	cleanO Char sla = filled(9000000, '/');  { cleanO Data d = W(sla, json); CHECK(!d); }
+	{ cleanO Data d = W(sla, json | JSON_NoEscapeSlash); CHECK(d && sizeO(d) == 9000002); }           /* nothing is escaped, so it fits */
+	cleanO Char nls = filled(3000000, '\n'); { cleanO Data d = W(nls, json); CHECK(d && sizeO(d) == 6000002); }
+	}
+
+TEST(json_long_strings_with_escapes_round_trip) {                /* 8188 is where the writer changes from its own buffer to an allocated one */
+	const char *ends[] = { "\001", "\n", "/", "\\", "\"", "</", "\001\002", "x" };
+	huge opts[] = { 0, JSON_NoEscapeSlash, JSON_HTML, JSON5_NoEscLF, JSON_HTML | JSON_NoEscapeSlash };
+	for (int n = 8170; n < 8200; ++n) for (unsigned e = 0; e < 8; ++e) for (unsigned o = 0; o < 5; ++o) {
+		cleanO Char s = filled(n + 2, 0); memset(s, 'a', n); strcpy(s + n, ends[e]);
+		cleanO Data d = W(s, PLIST_Json | opts[o]);
+		cleanO Obj r = d ? Json_FromBlock((int)sizeO(d), d, 0) : NULL;
+		CHECK(r && !strcmp((char *)r, (char *)s));
+		}
+	}
+
+/* 1 = a dictionary with two long keys, the second one inside the first, is the same after a save and a load */
+static int long_keys(int n, char ch, uhuge fmt) {
+	char *k = malloc(n + 2); memset(k, ch, n); k[n] = 'a'; k[n + 1] = 0;
+	cleanO Dictionary d = newO(Dictionary), in = newO(Dictionary);
+	Dictionary_takeKey(in, k, Char_Value("in")); Dict_set(d, k, in);
+	k[n] = 'b'; Dictionary_takeKey(d, k, Char_Value("b"));
+	int ok = 0;
+	cleanO FileMem fm = FileMem_Open(NULL);
+	if (CodaAny_toStream(fm, d, PLIST_ObjectStream | fmt)) {
+		cleanO Data t = FileMem_ToData(fm); cleanO Obj o = CodaAny_FromBlock((int)sizeO(t), t, fmt);
+		if (o && isa_(o, Dictionary) && Dictionary_count((Dictionary)o) == 2) {
+			Obj b = Dictionary_subKey(o, k); k[n] = 'a'; Obj a = Dictionary_subKey(o, k);
+			Obj v = a && isa_(a, Dictionary) ? Dictionary_subKey(a, k) : NULL;
+			ok = b && v && !strcmp((char *)b, "b") && !strcmp((char *)v, "in");
+			}
+		}
+	free(k); return ok;
+	}
+
+TEST(long_keys_round_trip) {                                     /* a key may be as long as any other string */
+	static const uhuge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json, PLIST_Yaml, PLIST_Toml, PLIST_NextStep };
+	static const int len[] = { 1, 817, 818, 819, 1636, 1637, 1638, 4094, 4095, 4096, 4097, 8184, 8185, 8186, 8187, 8188, 8189, 8192, 9000, 300000 };
+	static const char ch[] = { 'k', '&', '"', '\n' };
+	for (int f = 0; f < 7; ++f) for (int j = 0; j < 20; ++j) for (int c = 0; c < 4; ++c) {
+		int ok = long_keys(len[j], ch[c], fmts[f]); CHECK(ok);
+		if (!ok) printf("  format 0x%llx, %d of character %d: %s\n", (unsigned long long)fmts[f], len[j], ch[c], OError() ? (char *)OError() : "");
+		}
+	}
+
+TEST(long_keywords_round_trip) {                                 /* <keyword> and named arrays, Coda-C XML only */
+	static const int len[] = { 819, 1638, 4096, 4097, 8186, 8187, 100000 };
+	for (int j = 0; j < 7; ++j) {
+		char *k = malloc(len[j] + 1); memset(k, j & 1 ? '&' : 'k', len[j]); k[len[j]] = 0;
+		cleanO Keyword w = Keyword_Value(k, 0); w->item = Char_Value("v");
+		cleanO Data t = W(w, PLIST_Coda_C); CHECK(t);
+		cleanO Obj o = t ? CodaP_FromBlock((int)sizeO(t), t, PLIST_Coda_C) : NULL;
+		CHECK(o && isa_(o, Keyword) && !strcmp(((Keyword)o)->word, k) && !strcmp((char *)((Keyword)o)->item, "v"));
+		free(k);
+		}
+	}
+
+TEST(key_too_long_is_an_error) {                                 /* 3.4 million & are 17 MB as XML */
+	enum { N = 3400000 };
+	char *k = malloc(N + 1); memset(k, '&', N); k[N] = 0;
+	cleanO Dictionary d = newO(Dictionary); Dictionary_takeKey(d, k, Char_Value("v"));
+	cleanO Data x = W(d, PLIST_Apple); CHECK(!x); CHECK(OError() != NULL);
+	memset(k, 1, N); cleanO Dictionary e = newO(Dictionary); Dictionary_takeKey(e, k, Char_Value("v"));
+	cleanO Data j = W(e, PLIST_Json); CHECK(!j);
+	free(k);
+	}
+
+TEST(wide_integers) {                                            /* 128-bit integers of a binary plist, saved as text and loaded again */
+	static const struct { uhuge hi, lo; const char *text; } v[] = {
+		{ 0, ~0ULL, "18446744073709551615" }, { ~0ULL, 1, "-18446744073709551615" },
+		{ ~0ULL, 0, "0xFFFFFFFFFFFFFFFF0000000000000000" }, { 1, 0, "0x10000000000000000" },   /* -2^64 was written as -0 */
+		{ ~0ULL-1, ~0ULL, "0xFFFFFFFFFFFFFFFEFFFFFFFFFFFFFFFF" },
+		{ ~0ULL>>1, ~0ULL, "0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF" }, { 1ULL<<63, 0, "0x80000000000000000000000000000000" } };
+	huge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json, PLIST_Yaml };
+	for (unsigned i = 0; i < sizeof(v)/sizeof(*v); ++i) {
+		unsigned char b[61] = "bplist00\xA1\x0A\x14";                /* [ integer ] */
+		for (int j = 0; j < 8; ++j) { b[11+j] = (unsigned char)(v[i].hi >> (56-8*j)); b[19+j] = (unsigned char)(v[i].lo >> (56-8*j)); }
+		b[9] = 1; b[27] = 8; b[28] = 10;                             /* offsets of the two objects */
+		b[29+6] = 1; b[29+7] = 1; b[29+15] = 2; b[29+31] = 27;       /* trailer */
+		cleanO Array o = (Array)CodaP_FromBlock(61, b, PLIST_Binary);  CHECK(o);
+		Huge h = o ? (Huge)Array_sub(o, 0) : NULL;
+		CHECK(h && Huge_count(h) == 2 && (uhuge)h[0] == v[i].lo && (uhuge)h[1] == v[i].hi);
+		for (unsigned f = 0; h && f < sizeof(fmts)/sizeof(*fmts); ++f) {
+			cleanO FileMem m = FileMem_Open(NULL);  CHECK(CodaAny_toStream(m, o, fmts[f] | PLIST_ObjectStream));
+			cleanO Data d = FileMem_ToData(m);  CHECK(d);
+			if (d && fmts[f] != PLIST_Binary) CHECK(has(d, v[i].text));
+			cleanO Array r = d ? (Array)CodaAny_FromBlock((int)sizeO(d), d, fmts[f]) : NULL;  CHECK(r);
+			Huge g = r ? (Huge)Array_sub(r, 0) : NULL;
+			CHECK(g && Huge_count(g) == 2 && g[0] == h[0] && g[1] == h[1]);
+			}
+		}
 	}
 
 TEST(integer_range) {                                            /* sign and 64-bit magnitude: -(2^64-1) .. 2^64-1, in every format */
@@ -110,12 +267,22 @@ TEST(integer_range) {                                            /* sign and 64-
 
 int main(void) {
 	RUN(constants);
+	RUN(wide_integers);
 	RUN(integer_range);
 	RUN(node_limit_on_writers);
 	RUN(output_size_limit);
 	RUN(file_size_limit);
 	RUN(block_size_is_not_limited_by_the_loader);
 	RUN(shared_dictionary_limit);
+	RUN(binary_loader_node_limit);
+	RUN(binary_loader_text_limit);
+	RUN(binary_writer_node_limit);
 	RUN(string_and_data_lengths_near_the_limit);
+	RUN(dictionary_with_too_many_keys);
+	RUN(json_string_escapes_near_the_limit);
+	RUN(json_long_strings_with_escapes_round_trip);
+	RUN(long_keys_round_trip);
+	RUN(long_keywords_round_trip);
+	RUN(key_too_long_is_an_error);
 	SUMMARY();
 	}
