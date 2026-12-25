@@ -99,7 +99,7 @@ install: $(ARCHIVE)
 	awk -v d="$(DESTDIR)$(MANDIR)" '/^-- .* --$$/ { if (out) close(out); out = d "/" substr($$0, 4, length($$0) - 6); next } out { print > out }' $(ARCHIVE)
 
 uninstall:
-	sed -n 's|^-- \\(.*\\) --$$|$(DESTDIR)$(MANDIR)/\\1|p' $(ARCHIVE) | xargs rm -f
+	sed -n 's|^-- \(.*\) --$$|$(DESTDIR)$(MANDIR)/\1|p' $(ARCHIVE) | xargs rm -f
 	-rmdir $(DESTDIR)$(MANDIR)/man3 2>/dev/null
 
 clean:

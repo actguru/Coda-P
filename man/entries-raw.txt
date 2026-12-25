@@ -85,13 +85,30 @@ description:
 returns:
   Nothing.
 
+@coda_strtod
+names: coda_strtod coda_strtof coda_strtoull coda_snprintf
+group: Strings
+summary: convert numbers in the C locale
+see: cs_toInt4
+description:
+  These work as strtod(3), strtof(3), strtoull(3) and snprintf(3) do in the C locale: the decimal point is always a period, whatever locale the program has set. A setlocale(3) call in another thread does not affect them.
+returns:
+  As the C library functions do. On Windows, coda_snprintf() returns a negative number if the text did not fit in {buf}.
+notes:
+  When CODA_C_RAW is 1, coda-p.h marks strtod(3) and strtof(3) as deprecated, because they follow the program's locale. Define it as 2 to get these names without that warning.
+example:
+  char buf[32]; coda_snprintf(buf, sizeof(buf), "%.2f", coda_strtod("3.25", 0));
+  printf("%s\n", buf);
+expect:
+  3.25
+
 @cs_toInt4
 names: cs_toInt4 cs_toReal
 group: Strings
 summary: convert text to a number
 see: Huge2_FromString
 description:
-  cs_toInt4() reads a decimal integer from {string} as strtol(3) does, and cs_toReal() reads a floating point number as strtod(3) does. Neither reports an error: text that is not a number gives 0.
+  cs_toInt4() reads a decimal integer from {string} as strtol(3) does, and cs_toReal() reads a floating point number as strtod(3) does in the C locale: the decimal point is always a period, whatever locale the program has set. Neither reports an error: text that is not a number gives 0.
 returns:
   The number.
 
