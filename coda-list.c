@@ -21,7 +21,7 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 
 	#define QWebsite "www.coda-c.com"
 	#define QCopyYears	"2026"
-	#define QVersion	"4.1"
+	#define QVersion	"4.3"
 
 	#define CODA_C_RAW  1
 	#include "./coda-p.h"
@@ -48,9 +48,9 @@ void vi_about(bool junk) {
 void about() {
 	printf("\r\n\n");
 	vi_about(0);
-	printf("Format: codalist [options or file] ...\n");
+	printf("Format: coda-list [options or file] ...\n");
 	printf("Options:\n");
-	printf("    -h     About codalist   ## Startup: filename=new.clist, Mode=Coda-C XML, /=<dict>\n");
+	printf("    -h     About coda-list   ## Startup: filename=new.clist, Mode=Coda-C XML, /=<dict>\n");
 	printf("    -he    About Encodings  ## arguments/commands are executed in order\n");
 	printf("    -ho    About Objects    ## Note: + for flags unsets the flag\n");
 	printf("\n");
@@ -70,11 +70,15 @@ void about() {
 	printf("    -da    Display Apple XML at end of arguments\n");
 	printf("    -dc    Display Coda-C XML at end of arguments\n");
 	printf("    -dj    Display JSON at end of arguments\n");
+	printf("    -dy    Display YAML at end of arguments\n");
+	printf("    -dt    Display TOML at end of arguments\n");
+	printf("    -dx    Display NeXTSTEP text at end of arguments\n");
+	printf("    -ds    Display C source at end of arguments\n");
 	printf("\n");
 	printf("    -c     Display copyright and version information\n");
 	printf("    -n     Output a newline\n");
 	printf("    -i     Display info: filename, top object, & mode\n");
-	printf("    -t     Test plist for Coda-C XML, Apple XML, Binary, & JSON formats\n");
+	printf("    -t     Test plist for all output formats\n");
 	printf("    -q     Quit\n");
 
 	printf("\n");
@@ -90,7 +94,12 @@ void aboute() {
 	printf("    -ea  Serialize to Apple XML format\n");
 	printf("    -eb  Serialize to Apple Binary format\n");
 	printf("    -ej  Serialize to JSON format\n");
-	printf("    Note: A PList composed of a single data leaf will write raw data\n");
+	printf("    -ey  Serialize to YAML format\n");
+	printf("    -et  Serialize to TOML format (the top must be a dict)\n");
+	printf("    -ex  Serialize to NeXTSTEP text, as Xcode writes it (numbers become strings)\n");
+	printf("    -es  Serialize to C source: a function that makes the plist (can not be loaded)\n");
+	printf("         FILE.c gets the function FILE_plist(), use -es:$ for the name '$'\n");
+	printf("    Note: A PList composed of a single data leaf will write raw data (not for -es)\n");
 	printf("\n");
 	printf("  Output Options (+ turns option off)\n");
 	printf("    -pretty    Add spaces and new lines to JSON (+pretty)\n");
@@ -145,6 +154,7 @@ void abouto() {
 	typedef struct Self_ {
 		Obj  plist;
 		Char filename;
+		Char funname;
 		huge  filemode;
 		huge  savemode;
 		huge  datamode;
@@ -171,6 +181,17 @@ void abouto() {
 
 	#define inflags(self) ( outflags(self) & ~PLIST_FORMATS )
 
+	static Obj savefile(Self self,char *file,huge flags) {
+		if (!((flags&PLIST_CSource) && _ funname)) return CodaAny_save(file,_ plist,flags);
+		return CSource_save(file,_ plist,_ funname,flags&~PLIST_CSource);
+		}
+
+	static Obj savestream(Self self,Obj stream,huge flags) {
+		if (!(flags&PLIST_CSource)) return CodaAny_toStream(stream,_ plist,flags);
+		cleanO Char name=(_ funname ? keepO(_ funname) : CSource_funName(_ filename));
+		return CSource_toStream(stream,_ plist,name,flags&~PLIST_CSource);
+		}
+
 	static void fini(Self self) {
 		if (_ display==2) _ display=(_ nwrites?0:1);
 		if (_ display) {
@@ -186,18 +207,25 @@ void abouto() {
 				if (!CodaP_toStream(stdout,_ plist,PLIST_Coda_C|PLIST_NoEncoding|PLIST_NoDoctype))
 					Quit_("Error: %s",OError());
 				}
+			ei (_ display>5) {
+				huge modes[]={ PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_CSource };
+				if (!savestream(self,stdout,modes[_ display-6]))
+					Quit_("Error: %s",OError());
+				}
 			else PList_Diag2Level(_ plist,stdout,_ printlevel);
 			}
 		}
 
 	static void testplist(Self self) {
-		huge modea[]={ PLIST_Coda_C, PLIST_Apple, PLIST_Binary, PLIST_Json, 0 };
-		Char modes[]={"Coda-C XML", "Apple XML", "Apple Binary", "JSON", 0 };
-		for(int j=0;j<4;++j) {
+		huge modea[]={ PLIST_Coda_C, PLIST_Apple, PLIST_Binary, PLIST_Json, PLIST_Yaml, PLIST_Toml,
+			PLIST_NextStep, PLIST_CSource, 0 };
+		Char modes[]={"Coda-C XML", "Apple XML", "Apple Binary", "JSON", "YAML", "TOML",
+			"NeXTSTEP", "C source", 0 };
+		for(int j=0;modea[j];++j) {
 			printf("Testing %12.12s: ",modes[j]);
 			cleanO FileMem sink=FileMem_Open(0);
 			if (!sink) Quit_("%s; FileMem_Open(0) Error?",__func__);
-			if (!CodaP_toStream(sink,_ plist,PLIST_ObjectStream | modea[j] |
+			if (!savestream(self,sink,PLIST_ObjectStream | modea[j] |
 					(PLIST_Stricter & outflags(self)) ))
 				 printf("%s\n",OError());
 			else printf("*** OK ***\n");
@@ -205,24 +233,27 @@ void abouto() {
 		}
 
 	static void writeplist(Self self,char *file) {
-		if (isa_(_ plist,Data)) {
+		if (isa_(_ plist,Data) && !(_ filemode&PLIST_CSource)) {
 			if (_ verbose) Msg_("Saving Raw Data to: %s",(file ? file : "<stdout>"));
 			FILE *os=( file ? fopen(file,"wb") : stdout);
 			if (!os && file) Quit_("*** can't save Data to: (%s).",file);
-			defer_call( (file ? fclose : fflush),os);
-			file_write(os,_ plist,sizeO(_ plist));
+			int size=sizeO(_ plist);
+			bool bad=(file_write(os,_ plist,size)!=(size_t)size);
+			if (file ? fclose(os) : fflush(os)) bad=1;
+			if (bad) Quit_("*** failed write of Data to: (%s).",(file ? file : "<stdout>"));
 			}
 		else {
 			if (file) {
 				if (!*file) Quit_("%s; no filename?",__func__);
 				if (_ verbose) Msg_("Saving.: %s",file);
-				if (!CodaP_save(file,_ plist,outflags(self)))
+				if (!savefile(self,file,outflags(self)))
 					Quit_("*** can't save file(%s) [%s].",file,OError());
 				}
 			  else {
 				if (_ verbose) Msg_("Saving.: %s","<stdout>");
-				if (!CodaP_toStream(stdout,_ plist,outflags(self)))
+				if (!savestream(self,stdout,outflags(self)))
 					Quit_("*** failed write to stdout [%s].",OError());
+				if (fflush(stdout)) Quit_("*** failed write to stdout.");
 				}
 			}
 		++_ nwrites;
@@ -233,7 +264,7 @@ void abouto() {
 
 	static void loadfile(Self self,char *file) {
 		if (_ verbose) Msg_("Loading: %s",file);
-		freeO(_ plist);    _ plist=CodaP_Load(file,inflags(self));
+		freeO(_ plist);    _ plist=CodaAny_Load(file,inflags(self));
 		if (!_ plist) Quit_("*** can't load file(%s) [%s].",file,OError());
 						   _ filemode=PList_lastLoadType();
 		freeO(_ filename); _ filename=Char_Value(file);
@@ -244,7 +275,7 @@ void abouto() {
 			if (_ verbose) Msg_("Loading: %s","<stdin>");
 			_ stdinData=stdin_read();
 			}
-		freeO(_ plist); _ plist=CodaP_FromBlock(sizeO(_ stdinData),_ stdinData,inflags(self));
+		freeO(_ plist); _ plist=CodaAny_FromBlock(sizeO(_ stdinData),_ stdinData,inflags(self));
 		if (!_ plist) Quit_("*** can't load file(%s) [%s].","<stdin>",OError());
 		                   _ filemode=PList_lastLoadType();
 		freeO(_ filename); _ filename=Os("stdin.clist");
@@ -266,6 +297,14 @@ void abouto() {
 		ei (cs_exact("-ea",arg))  _ filemode=PLIST_Apple;
 		ei (cs_exact("-eb",arg))  _ filemode=PLIST_Binary;
 		ei (cs_exact("-ej",arg))  _ filemode=PLIST_Json;
+		ei (cs_exact("-ey",arg))  _ filemode=PLIST_Yaml;
+		ei (cs_exact("-et",arg))  _ filemode=PLIST_Toml;
+		ei (cs_exact("-ex",arg))  _ filemode=PLIST_NextStep;
+		ei (cs_exact("-es",arg))  _ filemode=PLIST_CSource;
+		ei (cs_prefix("-es:",arg)) {
+			_ filemode=PLIST_CSource;
+			freeO(_ funname); _ funname=Char_Value(arg+4);
+			}
 
 		ei (cs_exact("-e:apple",arg))  { _ filemode=PLIST_Apple; _ savemode=PLIST_NL4Leafs; _ datamode=52; }
 		ei (cs_exact("-e:itunes",arg)) { _ filemode=PLIST_Apple; _ savemode=PLIST_ITUNES;   _ datamode=52; }
@@ -319,6 +358,10 @@ void abouto() {
 		ei (cs_exact("-da",arg)) _ display=3;
 		ei (cs_exact("-dj",arg)) _ display=4;
 		ei (cs_exact("-dc",arg)) _ display=5;
+		ei (cs_exact("-dy",arg)) _ display=6;
+		ei (cs_exact("-dt",arg)) _ display=7;
+		ei (cs_exact("-dx",arg)) _ display=8;
+		ei (cs_exact("-ds",arg)) _ display=9;
 
 		ei (cs_exact("-n",arg))  printf("\n");
 		ei (cs_exact("-",arg))   loadstdin(self);
@@ -330,9 +373,11 @@ void abouto() {
 		else loadfile(self,arg);
 		}
 	fini(self);
+	if (fflush(stdout) || ferror(stdout)) Quit_("*** failed write to stdout.");
 
 	freeO(_ plist); _ plist=0;
 	freeO(_ filename); _ filename=0;
+	freeO(_ funname); _ funname=0;
 	freeO(_ stdinData); _ stdinData=0;
 
 	return(0);
@@ -421,7 +466,7 @@ void abouto() {
 			cleanO Char file=Char_Value(str);
 			int pos=cc_pos(':',file); char *cp=0;
 				if (pos!=EOF) { file[pos]=0; cp=file+pos+1; }
-			cleanO Obj pl2=CodaP_Load(file,inflags(self));
+			cleanO Obj pl2=CodaAny_Load(file,inflags(self));
 			if (!pl2) Quit_("*** can't load secondary file(%s) [%s].",file,OError());
 			if (!cp) obj=keepO(pl2);
 			  else {
@@ -622,9 +667,8 @@ Char obj_FromString(Obj obj,char *string) {
 			}
 		else	{
 			int nel=Dictionary_count(container);
-			cleanO Pointer vector=Dictionary_AllKeys(container);
-				if (nel!=Pointer_count(vector)) Quit_("%s; Dict count error?",__func__);
-			pointer_sort(vector,nel,strcmp,0);
+			cleanC Pointer vector=Dictionary_AllKeysC(container);
+			pointer_sort2(vector,nel,strcmp);
 			for(int j=0;j<nel;++j) { char *cp=vector[j];
 				indentos(os,indent);
 				fprintf(os,"%s=",cp);

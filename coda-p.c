@@ -20,7 +20,7 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 */
 	#define QWebsite "www.coda-c.com"
 	#define QCopyYears	"2026"
-	#define QVersion	"4.1"
+	#define QVersion	"4.3"
 
 	#define _GNU_SOURCE 1
 
@@ -37,6 +37,7 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 	#define PList_knownFmtBad(flags,allowed)  ( ((flags)&~PLIST_KNOWN) || PList_fmtBad(flags,allowed))
 
 	#define PLIST_MAX_NODES (1<<20)
+	#define PLIST_MAX_TEXT  (1<<28)
 
 	#define hasFlag(bitflag) (self->flags & (bitflag))
 	#define hasFlag2(bitflag) (     flags & (bitflag))
@@ -118,7 +119,7 @@ class $(FromString,char *string) { (void)self;
 	char *str=string;
 	while(cc_isWhite(*str)) ++str;
 	if (!*str) OAbort("empty <bool> value ''");
-	int ival=strtol(str,0,10);
+	int ival=(coda_strtoull(str,0,10)!=0);
 	if (cc_inString(cc_toCap(*str),"TY1")) ival=1;
 	return Bool_Value(ival);
 	}
@@ -150,6 +151,17 @@ class $(FromString,char *string) { (void)self;
 	int max=Memory_alocO_max();
 	int len=strnlen(string,2*max);
 	if (len>=2*max) OAbort("base64 data input too large: %d",len);
+
+	int digits=0,pads=0;
+	for(int j=0;j<len;++j) {
+		int cc=(uchar)string[j]; if (cc_isWhite(cc)) continue;
+		if (cc=='=') { ++pads; continue; }
+		if (cc_pos(cc,Data_base64s)==EOF) OAbort("bad base64 character 0x%02x.",cc);
+		if (pads) OAbort("base64 data after the '=' padding.");
+		++digits;
+		}
+	if (digits%4==1) OAbort("base64 data is cut short.");
+
 	cleanC Char temp=allocC(len+16);
 	huge hval=Data_base64decode(temp,len+8,string,len);
 	if (hval<0)   OAbort("base64 data decode error.");
@@ -266,7 +278,7 @@ class $(FromString,char *string) { (void)self;
 	if (!*str) OAbort("empty <float> value ''");
 
 	char *end=0; errno=0;
-	float fval=strtof(str,&end);
+	float fval=coda_strtof(str,&end);
 	if (errno==ERANGE && fval>-1.0f && fval<1.0f) errno=0;
 	if (errno) OAbort("BAD Value or Range for <float>");
 	if (end) {
@@ -283,10 +295,14 @@ method$(Char,ToDelimiter,int index) { (void)self;
 
 method$(Char,ToStringSub,int index) { return Char_F("%4.3f",self[index]); }
 
-Char $(ToString) { return Char_F("%.8e",*self); }
+Char $(ToString) {
+	char buf[64]; coda_snprintf(buf,sizeof(buf),"%.8e",*self);
+	return Char_Value(buf);
+	}
 
 $boot(StephenMJones) { CodaSig(NewBlock); CodaSig(ToString); CodaSig(FromString); }
 #undef class
+
 #define class Huge
 CodaClassZerosC();
 CodaClass(Huge,huge,Root);
@@ -323,7 +339,7 @@ Char Huge2_ToString(Huge self) {
 	if (Huge_count(self)!=2) return Char_F("%lld",*self);
 
 	if (self[1]==  0 ) return Char_F("%llu",*self);
- 	if (self[1]==(-1)) return Char_F("-%llu",(uhuge)0 - (uhuge)*self);
+ 	if (self[1]==(-1) && *self) return Char_F("-%llu",(uhuge)0 - (uhuge)*self);
 
 	return Char_F("0x%llX%.16llX",self[1],self[0]);
 	}
@@ -343,14 +359,15 @@ Huge Huge2_FromHex(char *str) {
 	for(;str[len];++len) if (!isahex(str[len])) OAbort("Bad HEX string.");
 	if (!len)   OAbort("empty <hex> value");
 	if (len>32) OAbort("<hex> max is 32 bytes");
-	if (len<=16) return Huge_Value( (huge)strtoull(str,0,16) );
+	uhuge low=coda_strtoull(str+(len>16 ? len-16 : 0),0,16);
+	if (len<=16 && !(low>>63)) return Huge_Value((huge)low);
 
-	char hihex[20]; int hilen=len-16;
+	char hihex[20]; int hilen=(len>16 ? len-16 : 0);
 	cs_blockCopy(hihex,str,hilen); hihex[hilen]=0;
 
 	Huge self=newOC(Huge,2);
-	self[1]=(huge)strtoull(hihex,0,16);
-	self[0]=(huge)strtoull(str+hilen,0,16);
+	self[1]=(huge)coda_strtoull(hihex,0,16);
+	self[0]=(huge)low;
 	return(self);
 	}
 
@@ -367,7 +384,7 @@ Huge Huge2_FromString(char *string) {
 		return Huge2_FromHex(str+2);
 		}
 	char *end=0; errno=0;
-	uhuge uval=strtoull(str,&end,10);
+	uhuge uval=coda_strtoull(str,&end,10);
 	if (errno) OAbort("Bad Value or Range for <integer>");
 	if (end) {
 		while(cc_isWhite(*end)) ++end;
@@ -496,7 +513,7 @@ class $(FromString,char *string) { (void)self;
 	if (!*str) OAbort("empty <real> value ''");
 
 	char *end=0; errno=0;
-	double dval=strtod(str,&end);
+	double dval=coda_strtod(str,&end);
 	if (errno==ERANGE && dval>-1.0 && dval<1.0) errno=0;
 	if (errno) OAbort("BAD Value or Range for <double>");
 	if (end) {
@@ -507,7 +524,10 @@ class $(FromString,char *string) { (void)self;
 	return Real_Value(dval);
 	}
 
-Char $(ToString) { return Char_F("%.16e",*self); }
+Char $(ToString) {
+	char buf[64]; coda_snprintf(buf,sizeof(buf),"%.16e",*self);
+	return Char_Value(buf);
+	}
 
 method$(Char,xmlTag) { return Os("real"); (void)self; }
 
@@ -1059,11 +1079,18 @@ static pointer ptrToken(Self self,int Flags) {
 				}
 			if (!cc_isWhite(cc)) abortP("Token start bad cc %d.",cc);
 			}
-		int p=0; bool restart=0;
+		int p=0; bool restart=0,gap=0;
 		while(1) {
 			cc=ptr_getCc(self); if (cc==EOF) abortP("EOF reading Token.");
 			if (cc=='>') break;
-			if (cc<=32 && killspace) continue;
+			if (killspace) {
+				bool white=(cc==' ' || cc=='\t' || cc=='\n' || cc=='\r');
+				if (white && p>0 && _ a[p-1]!='/') { gap=1; continue; }
+				if (white || (gap && cc!='/')) {
+					_ a[p]=0;
+					abortP("white space in the wrong place in tag <%.40s",_ a);
+					}
+				}
 			if (p>=ALEN)					abortP("Token too large. %d",p);
 			if (p==0 && cc=='!') {
 				int c1=ptr_getCc(self);
@@ -1090,6 +1117,8 @@ static pointer ptrToken(Self self,int Flags) {
 	static pointer ptrLoadTop(Self self) {
 		if (!ptrToken(self,2)) return(0);
 		if (cs_prefix("?xml",_ a)) {
+			char *enc=_ a+cs_pos("UTF-8",plistParts4[0]);
+			if (cs_length(_ a)==cs_length(plistParts4[0]) && cs_prefix("utf-8",enc)) memcpy(enc,"UTF-8",5);
 			if (!cs_exact(plistParts4[0],_ a)) 	abortP("wrong 1st token: xml version.");
 			if (!ptrToken(self,2)) return(0);
 			}
@@ -1099,8 +1128,10 @@ static pointer ptrToken(Self self,int Flags) {
 			else abortP("wrong 2nd token lhs: DOCTYPE plist | DOCTYPE codalist.");
 			if (!ptrToken(self,2)) return(0);
 			}
-		if (cs_prefix("plist",_ a)) 	{ _ apple=1; }
-		ei (cs_exact("codalist",_ a)) 	{ _ apple=0; }
+		int len=cs_length(_ a),nel=strcspn(_ a," \t\r\n");
+		bool bare=(nel+(int)strspn(_ a+nel," \t\r\n")==len);
+		if (nel==5 && cs_prefix("plist",_ a) && _ a[len-1]!='/')  { _ apple=1; }
+		ei (nel==8 && cs_prefix("codalist",_ a) && bare)          { _ apple=0; }
 		else abortP("wrong 3rd token: plist | codalist.(%s)",_ a);
 
 		return(self);
@@ -1160,10 +1191,14 @@ static pointer ptrToken(Self self,int Flags) {
 			if (!ptrToken(self,0)) return(0);
 			if (cs_exact(_ a,"/dict")) break;
 			if (!cs_exact(_ a,"key")) abortP("DictLoad: entries must start with <key> got <%s>",_ a);
-			char key[ALEN+16];
-				if (!ptrLoadKey(self,0)) return(0);
-				if (_ apple && uc_faults(_ a)) abortP("Non-UTF8 dict:key(%s)",_ a);
-				cs_strcopy(key,_ a);
+			char keybuf[ALEN+16]; Char extra=0;
+				if (!ptrLoadKey(self,&extra)) return(0);
+			cleanO Char temp=extra;
+			char *key=(temp?temp:keybuf);
+				if (!temp) cs_strcopy(keybuf,_ a);
+				if (_ apple && uc_faults(key)) abortP("Non-UTF8 dict:key(%s)",key);
+				if (hasFlag(PLIST_Strict) && Dict_sub(dict,key)) abortP("Strict: duplicate key '%.40s'",key);
+
 			if (!ptrToken(self,1)) return(0);
 			if (!cs_exact(_ a,"/key")) abortP("DictLoad: key ending token error </key> got <%s>",_ a);
 			Obj obj=ptrLoadItem(self,0); if (!obj) return(0);
@@ -1222,8 +1257,11 @@ static pointer ptrToken(Self self,int Flags) {
 			return array;
 			}
 		if (cs_exact("keyword",kind)) {
-			if (!ptrLoadKey(self,0)) return(0);
-			cleanO Keyword kkk=Keyword_Value(_ a,0);
+			Char extra=0;
+			if (!ptrLoadKey(self,&extra)) return(0);
+			cleanO Char temp=extra;
+			cleanO Keyword kkk=Keyword_Value((temp?temp:_ a),0);
+
 			if (!ptrToken(self,1)) return(0);
 			if (*_ a!='/' || !cs_exact(_ a+1,"keyword"))
 				abortP("Keyword: end token </%s> got <%s>","keyword",_ a);
@@ -1233,7 +1271,7 @@ static pointer ptrToken(Self self,int Flags) {
 				if (isa_(obj,Array) && cs_exact(kkk->word,Os_Set)) Array_toaSet(obj);
 				return(obj);
 				}
-			kkk->item=obj;
+			kkk->item=(obj==aNull ? (Obj)JsonNull_Value() : obj);
 			return keepO(kkk);
 			}
 		int endslash=(*kind && kind[cs_length(kind)-1]=='/');
@@ -1367,35 +1405,16 @@ int PList_cdata_move(char *dest,char *sour,int remain,int *bytes) {
 		&OClass(Real), &OClass(Data), &OClass(DateString),
 		0};
 
-	static CDictionary PListClassDict=0;
-
-	static void PList_leafs_init() {
-		if (!PListClassDict) {
-			static bool once=1;
-			if (once) { once=0; Global_objectAddress(&PListClassDict); }
-
-			PListClassDict=newO(CDictionary);
-			}
-		}
-
-	static CDictionary PList_leafs() {
-		PList_leafs_init();
-		if (Dictionary_count(PListClassDict)==0) {
-			void **vpp=0;
-			for(int j=0;0!=(vpp=table[j]);++j) {
-				Obj cobj=(*vpp); Assert_(cobj);
-				Char str=obj_(xmlTag,cobj); Assert_(str);
-				Dict_set(PListClassDict,str,cobj);
-				}
-			}
-		return PListClassDict;
-		}
-
 Obj PLIst_leafToClass(char *xmlkind,bool apple) {
-	Obj ret=Dict_sub(PList_leafs(),xmlkind);
-	if (apple || ret) return(ret);
-	return CLIst_leafToClass(xmlkind);
-	}
+	void **vpp=0;
+	for(int j=0;0!=(vpp=table[j]);++j) {
+		Obj cobj=(*vpp);
+		Char str=obj_(xmlTag,cobj);
+		if (cs_exact(str,xmlkind)) return(cobj);
+		}
+	if (apple) return(0);
+ 	return CLIst_leafToClass(xmlkind);
+ 	}
 
 bool PList_leafClass(Obj obj,bool apple) {
 	CodaCLASS *clas=classO(obj);
@@ -1408,8 +1427,6 @@ bool PList_leafClass(Obj obj,bool apple) {
 	if (apple) return(0);
 	return CList_leafClass(obj);
 	}
-
-$boot(PList) { PList_leafs_init(); }
 
 	static char *xmlkeya[]={"amp;","lt;","gt;","quot;","apos;",NULL};
 	static char  xmlchra[]="&<>\"\'";
@@ -1521,6 +1538,7 @@ char* PList_stringEncode(int bufsize,char *buffer,char *a,Char *extra,bool amp38
 	#define BLEN (4096+4096)
 	typedef struct PLPTR2_ {
 		int  iLevel;
+		bool failed;
 		uhuge flags;
 		huge nodes;
 		char b[BLEN+16];
@@ -1530,7 +1548,7 @@ char* PList_stringEncode(int bufsize,char *buffer,char *a,Char *extra,bool amp38
 	#undef  Self
 	#define Self PLPTR2
 
-	#define ePrintf(...) self->oprintf(self->stream,__VA_ARGS__)
+	#define ePrintf(...) ((void)( self->oprintf(self->stream,__VA_ARGS__)<0 && (self->failed=1) ))
 
 	static pointer saveItem(Self self,Obj obj,int isArray,int indent) ;
 
@@ -1551,7 +1569,7 @@ Obj PList_toStream(Obj stream,Obj container,uhuge flags) {
 		_ oprintf=oprintf;
 		_ stream=stream;
 
-	if (!hasFlag(PLIST_NoEncoding))
+	if (hasFlag(PLIST_Apple) && !hasFlag(PLIST_NoEncoding))
 		ePrintf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
 
 	if (hasFlag(PLIST_Apple)) {
@@ -1573,6 +1591,7 @@ Obj PList_toStream(Obj stream,Obj container,uhuge flags) {
 		if (!saveItem(self,container,2,-1)) return(0);
 		ePrintf("</codalist>\n");
 	  	}
+	if (_ failed) OAbort("stream write error?");
 	return(container);
 	}
 
@@ -1647,13 +1666,21 @@ Obj PList_toStream(Obj stream,Obj container,uhuge flags) {
 		return(self);
 		}
 
+	static pointer saveKey(Self self,char *tag,char *word) {
+		Char extra=0;
+		if (!PList_stringEncode(BLEN,_ b,word,&extra,0)) return(0);
+		cleanO Char temp=extra;
+		char *buffer=(temp?temp:_ b);
+		ePrintf("<%s>%s</%s>",tag,buffer,tag);
+		if (hasFlag(PLIST_Apple) && uc_faults(buffer))
+			OAbort("Non-UTF8 Dict Key(%s)",buffer);
+		return(self);
+		}
+
 	static pointer autoName(Self self,Obj container) {
 		if (!hasFlag(PLIST_Apple) && OResponds(container,get_name)) {
 			Char name=obj_(get_name,container);
-			if (name && *name) {
-				if (!PList_stringEncode(BLEN,_ b,name,0,0)) return(0);
-				ePrintf("<keyword>%s</keyword>",_ b);
-				}
+			if (name && *name) return saveKey(self,"keyword",name);
 			}
 		return(self);
 		}
@@ -1663,7 +1690,7 @@ Obj PList_toStream(Obj stream,Obj container,uhuge flags) {
 			OAbort("Strict: <Set> not allowed in Apple PList as <array>.");
 			}
 		indentEqn(self,indent);
-		autoName(self,container);
+		if (!autoName(self,container)) return(0);
 		int j,nel=Array_get_count(container);
 		if (nel==0) { ePrintf("<%s/>\n","array"); return(self); }
 		ePrintf("<%s>\n","array");
@@ -1678,20 +1705,18 @@ Obj PList_toStream(Obj stream,Obj container,uhuge flags) {
 
 	static pointer plist3Dict(Self self,Dictionary container,int indent) {
 		indentEqn(self,indent);
-		autoName(self,container);
+		if (!autoName(self,container)) return(0);
 		int j,nel=Dictionary_get_count(container);
 		if (nel==0) { ePrintf("<%s/>\n","dict"); return(self); }
 		ePrintf("<%s>\n","dict");
-		cleanO Pointer vector=Dictionary_AllKeys(container);
+		cleanC Pointer vector=Dictionary_AllKeysC(container);
 		if (!hasFlag(PLIST_UnsortedDict)) pointer_sort2(vector,nel,strcmp);
 		for(j=0;j<nel;++j) {
 			char *cp=vector[j];
 			Obj obj=Dictionary_keywordFromWord(cp)->item;
-			if (!PList_stringEncode(BLEN,_ b,cp,0,0)) return(0);
 			indentEqn(self,indent);
-			ePrintf("\t<key>%s</key>",_ b);
-			if (hasFlag(PLIST_Apple) && uc_faults(_ b))
-				OAbort("Non-UTF8 Dict Key(%s)",_ b);
+			ePrintf("\t");
+			if (!saveKey(self,"key",cp)) return(0);
 			if (!saveItem(self,obj,0,indent)) return(0);
 			}
 		indentEqn(self,indent);
@@ -1703,6 +1728,7 @@ Obj PList_toStream(Obj stream,Obj container,uhuge flags) {
 		if (++_ iLevel>MAX_PLEVEL) OAbort("too many levels(%d). Circular?",_ iLevel);
 		if (++_ nodes>PLIST_MAX_NODES)
 			OAbort("more than %d nodes; shared containers expanding?",(int)PLIST_MAX_NODES);
+		if (_ failed) OAbort("stream write error?");
 
 		if (isa_(obj,Dictionary)) {
 			if (!isArray) ePrintf("\n");
@@ -1715,11 +1741,9 @@ Obj PList_toStream(Obj stream,Obj container,uhuge flags) {
 		ei (isa_(obj,Keyword)) {
 			if (hasFlag(PLIST_Apple)) OAbort("Keyword is not supported for Apple PLists");
 			Keyword kkk=obj;
-			if (!PList_stringEncode(BLEN,_ b,kkk->word,0,0)) return(0);
-			  else {
-				ePrintf("\t<keyword>%s</keyword>",_ b);
-				if (!saveItem(self,kkk->item,0,indent)) return(0);
-				}
+			ePrintf("\t");
+			if (!saveKey(self,"keyword",kkk->word)) return(0);
+			if (!saveItem(self,kkk->item,0,indent)) return(0);
 			}
 		else {
 			if (!saveLeaf(self,obj,isArray,indent)) return(0);
@@ -1849,7 +1873,8 @@ enum {  MarkerNull=0x00, MarkerFalse=0x08, MarkerTrue=0x09, MarkerFill=0x0F, Mar
 
 	typedef struct { uchar magicXXX[6],versionXXX[2]; } Header;
 
-	typedef struct PLPTR3_ { uchar* blob; int blobNel; Trailer ender; Obj *cache; unsigned int *uses; } *PLPTR3;
+	typedef struct PLPTR3_ { uchar* blob; int blobNel; Trailer ender; Obj *cache; unsigned int *uses;
+		huge nodes,text; } *PLPTR3;
 	#undef  Self
 	#define Self PLPTR3
 
@@ -1874,9 +1899,41 @@ enum {  MarkerNull=0x00, MarkerFalse=0x08, MarkerTrue=0x09, MarkerFill=0x0F, Mar
 		return count <= (offsetsAt-used)/unit;
 		}
 
+ 	#include <errno.h>
+
+#if _WIN32
+static huge coda_days(huge year,int mon,int mday) {
+	year -= (mon<2);
+	huge era=(year>=0 ? year : year-399)/400;
+	int yoe=(int)(year-era*400), doy=(153*(mon<2 ? mon+10 : mon-2)+2)/5+mday-1;
+	return era*146097 + yoe*365+yoe/4-yoe/100+doy - 719468;
+	}
+
+static time_t coda_timegm(const struct tm *when) {
+	return (time_t)(coda_days(when->tm_year+1900LL,when->tm_mon,when->tm_mday)*86400
+		+ when->tm_hour*3600LL + when->tm_min*60 + when->tm_sec);
+	}
+
+static struct tm *coda_gmtime(const time_t *clock,struct tm *out) {
+	huge days=*clock/86400; int secs=(int)(*clock%86400);
+	if (secs<0) { secs+=86400; --days; }
+	huge z=days+719468, era=(z>=0 ? z : z-146096)/146097;
+	int doe=(int)(z-era*146097), yoe=(doe-doe/1460+doe/36524-doe/146096)/365;
+	int doy=doe-(365*yoe+yoe/4-yoe/100), mp=(5*doy+2)/153, mon=(mp<10 ? mp+2 : mp-10);
+	huge year=yoe+era*400+(mon<2);
+	memset(out,0,sizeof(*out));
+	out->tm_year=(int)(year-1900); out->tm_mon=mon; out->tm_mday=doy-(153*mp+2)/5+1;
+	out->tm_hour=secs/3600; out->tm_min=secs/60%60; out->tm_sec=secs%60;
+	out->tm_wday=(int)(((days+4)%7+7)%7); out->tm_yday=(int)(days-coda_days(year,0,1));
+	return out;
+	}
+
+#define timegm(when) coda_timegm(when)
+#endif
+
 	static struct tm *bpGmtime(const time_t *clock,struct tm *out) {
 	#if _WIN32
-		return gmtime_s(out,clock) ? 0 : out;
+		return coda_gmtime(clock,out);
 	#else
 		return gmtime_r(clock,out);
 	#endif
@@ -1978,14 +2035,25 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 		return(array);
 		}
 
+	static bool bpTextOk(Self self,uhuge bytes) {
+		_ text+=(huge)bytes;
+		return(_ text<=PLIST_MAX_TEXT);
+		}
+
 	static void *bplistObject(Self self,int idx,int level,bool isakey) {
 		if (level>=MAX_PLEVEL) abortF("BPO; too many levels, %d",level);
+		if (!isakey && ++_ nodes>PLIST_MAX_NODES)
+			abortF("BPO; more than %d nodes; shared containers expanding?",(int)PLIST_MAX_NODES);
+
 		huge off=getoffset(self,idx);
 
 		uchar *cp=(unsigned char *)_ blob+off;
 		uchar mark= *cp++;
 		uchar nib1= mark & 0xF0;
 		uchar nib2= mark & 0x0F;
+
+		if (isakey && nib1!=MarkerASCII && nib1!=MarkerUnicode16)
+			abortF("BPO; dict key !ASCII,!UTF 0x%02x",mark);
 
 		if ((nib1==MarkerDict || nib1==MarkerArray || nib1==MarkerSet) && _ cache[idx] &&
 			_ uses[idx]<PLIST_MAX_SHARE) { ++_ uses[idx]; return keepO(_ cache[idx]); }
@@ -2002,8 +2070,7 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 			nel=getint(cp,valSize);
 			cp+=valSize;
 			}
-		if (isakey && nib1!=MarkerASCII && nib1!=MarkerUnicode16)
-			abortF("BPO; dict key !ASCII,!UTF 0x%02x",mark);
+
 		int valSize; huge hval;
 		const uhuge omax=(uhuge)Memory_alocO_max();
 		switch(nib1) {
@@ -2027,10 +2094,16 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 			case MarkerUnicode16:
 				{ if (!bpFits(self,cp,nel,2)) abortF("BPO: UTF-16[%llu] runs past the object area.",nel);
 				if (nel > (omax-4)/4) abortF("BPO: UTF-16[%llu] exceeds the object size limit.",nel);
+				if (!bpTextOk(self,3*nel+1))
+					abortF("BPO: more than %d bytes of strings and data.",(int)PLIST_MAX_TEXT);
+
 				cleanC Char raw=allocC(((size_t)nel+1)*2);
 				unsigned short *u16=(unsigned short*)raw;
 				for(uhuge j=0;j<nel;++j) u16[j]=(unsigned short)((cp[2*j]<<8)|cp[2*j+1]);
 				u16[nel]=0;
+
+				while(nel && !u16[nel-1]) --nel;
+				for(uhuge j=0;j<nel;++j) if (!u16[j]) abortF("BPO: NUL inside a UTF-16 string[%llu].",nel);
 
 				int faults=0; Char ustr=u2_ToUc(u16,(int)nel,&faults);
  				if (faults)	{ freeO(ustr); abortF("UTF-16[%d] -> UTF-8 failed, %d faults.",(int)nel,faults); }
@@ -2039,9 +2112,16 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 			case MarkerASCII:
 				{ if (!bpFits(self,cp,nel,1)) abortF("BPO: ASCII[%llu] runs past the object area.",nel);
 				if (nel+1 > omax) abortF("BPO: ASCII[%llu] exceeds the object size limit.",nel);
-				Char retstr=newOC(Char,(int)nel+1);
+				if (!bpTextOk(self,nel+1))
+					abortF("BPO: more than %d bytes of strings and data.",(int)PLIST_MAX_TEXT);
+
+				while(nel && !cp[nel-1]) --nel;
+				if (nel && memchr(cp,0,nel)) abortF("BPO: NUL inside an ASCII string[%llu].",nel);
+
+				cleanO Char retstr=newOC(Char,(int)nel+1);
 				cs_blockCopy(retstr,cp,nel);
-				return(retstr); }
+				if (uc_faults(retstr)) abortF("BPO: ASCII[%llu] is not valid UTF-8.",nel);
+				return keepO(retstr); }
 
 			case MarkerUID:
 				valSize=nib2+1;
@@ -2066,6 +2146,7 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 
 			case (MarkerDate&0xF0):
 				if (nib2!=3) abortF("BPO; Date nib2 shift error.");
+				$FALLTHRU;
 
 			case MarkerReal:
 				{ if (nib2==2) {
@@ -2087,6 +2168,9 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 			case MarkerData:
 				if (!bpFits(self,cp,nel,1)) abortF("BPO: data[%llu] runs past the object area.",nel);
 				if (nel > omax) abortF("BPO: data[%llu] exceeds the object size limit.",nel);
+				if (!bpTextOk(self,nel))
+					abortF("BPO: more than %d bytes of strings and data.",(int)PLIST_MAX_TEXT);
+
 				return Data_NewBlock(NULL,(int)nel,cp);
 
 			case 0x00:
@@ -2154,8 +2238,8 @@ static int4 PList_flatten(Obj container,Array objlist,Dict objdict,Obj uniquer,O
 	PList_setoat(objdict,container,oat);
 
 	if (isa_(container,Dict)) {
-		cleanO Pointer vector=Dictionary_AllKeys(container);
-		int nnn=Pointer_count(vector);
+		int nnn=Dictionary_count(container);
+		cleanC Pointer vector=Dictionary_AllKeysC(container);
 		if (!hasFlag2(PLIST_UnsortedDict)) pointer_sort2(vector,nnn,strcmp);
 		for(int j=0;j<nnn;++j) {
 			cleanO Char word=Char_Value(vector[j]);
@@ -2230,6 +2314,16 @@ Obj ABin_toStream(Obj stream,Obj container,uhuge flags) {
 	Obj stk[MAX_PLEVEL+2]; cs_blockZero(stk,sizeof(stk));
     if (PList_flatten(container,objlist,objdict,uniquer,stk,flags,0) < 0) return(0);
     int nobj=Array_count(objlist);
+
+	huge nodes=1;
+	for(int jj=0;jj<nobj;++jj) {
+		Obj obj=Array_sub(objlist,jj);
+		if (isa_(obj,Dictionary)) nodes+=Dictionary_count(obj);
+		ei (isa_(obj,Array)) nodes+=Array_count(obj);
+		}
+	if (nodes>PLIST_MAX_NODES)
+		OAbort("%s; %lld nodes, ABin_FromBlock() reads at most %d",__func__,(huge)nodes,(int)PLIST_MAX_NODES);
+
 	cleanC Char offraw=allocC((size_t)nobj*sizeof(huge)+1); huge *offsets=(huge*)offraw;
 	eWrite("bplist00", 8);
 
@@ -2334,8 +2428,8 @@ Obj ABin_toStream(Obj stream,Obj container,uhuge flags) {
 			eWrite(&marker,1);
 			if (count>=15) if (!writeInt(self,count)) return(0);
 
-			cleanO Pointer vector=Dictionary_AllKeys(obj);
-			int nnn=Pointer_count(vector);
+			int nnn=Dictionary_count(obj);
+			cleanC Pointer vector=Dictionary_AllKeysC(obj);
 			if (!(flags & PLIST_UnsortedDict)) pointer_sort2(vector,nnn,strcmp);
 			for(int j=0;j<nnn;++j) {
 				if (!outref(self,vector[j],objdict,refsize)) return(0);
@@ -2462,23 +2556,24 @@ Obj Unique_obj(Obj uniquer,Obj obj,bool *isadup,uhuge flags) {
 	*isadup=0; return(obj);
 	}
 
-void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
+bool Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 	int chunk=PList_chunk(flags);
 	if (chunk && (chunk<4 || chunk>4095)) chunk=72;
 
-	if (!chunk) { jprintf(stream,"%s",str); return; }
+	if (!chunk) return( jprintf(stream,"%s",str)>=0 );
 
 	int len=cs_length(str);
 	char buf[chunk+1];
 	for(int j=0;j<len;++j) {
 		int mod=j%chunk;
-		if (mod==0) jprintf(stream,"\n");
+		if (mod==0 && jprintf(stream,"\n")<0) return(0);
 		buf[mod]=str[j];
 		if (mod==chunk-1 || j==len-1) {
 			buf[mod+1]=0;
-			jprintf(stream,"%s",buf);
+			if (jprintf(stream,"%s",buf)<0) return(0);
 			}
 		}
+	return(1);
 	}
 
 	#include <math.h>
@@ -2518,11 +2613,39 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 	static ConstChar kColon=Os(":");
 	static ConstChar kComma=Os(",");
 
-	static int jsn_ltSize(Self self,int thequote) {
-		int backs=0;
-		for(int j=_ pos; j< _ blobNel;++j) {
+	static Huge negativeHex(char *digits) {
+		Huge self=Huge2_FromHex(digits); if (!self) return(0);
+		uhuge low=(uhuge)self[0];
+		if (sizeO(self)==sizeof(huge)) { *self=(huge)(0-low); return(self); }
+		uhuge high=(uhuge)self[1];
+		if (high>>63) { freeO(self); OAbort("Bad Value or Range for <integer>"); }
+		self[0]=(huge)(0-low);
+		self[1]=(huge)(~high+(low==0));
+		return(self);
+		}
+
+int json5Space(const uchar *s,int room) {
+	if (room>=1 && (s[0]=='\v' || s[0]=='\f')) return(1);
+	if (room>=2 && s[0]==0xC2 && s[1]==0xA0) return(2);
+	if (room<3) return(0);
+	int cc=(s[0]<<16 | s[1]<<8 | s[2]);
+	if (cc>=0xE28080 && cc<=0xE2808A) return(3);
+	if (cc==0xE280A8 || cc==0xE280A9 || cc==0xE280AF || cc==0xE2819F) return(3);
+	if (cc==0xE19A80 || cc==0xE38080 || cc==0xEFBBBF) return(3);
+	return(0);
+	}
+
+	static int jsnSpace(Self self,int pos) {
+		if (hasFlag(PLIST_Strict)) return(0);
+		return json5Space(_ blob+pos,_ blobNel-pos);
+		}
+
+	static huge jsn_ltSize(Self self,int thequote) {
+		int backs=0; huge grow=0;
+ 		for(int j=_ pos; j< _ blobNel;++j) {
 			int cc= _ blob[j];
-			if (cc==thequote && (backs&1)==0) return(j - _ pos);
+			if (cc==thequote && (backs&1)==0) return(j - _ pos + grow);
+			if (cc=='0' && (backs&1)) grow+=2;
 			if (cc=='\\') ++backs;
 			  else        backs=0;
 			}
@@ -2533,23 +2656,26 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 		return ( (cc>='0' && cc<='9') || (cc>='a' && cc<='f') || (cc>='A' && cc<='F') ) ;
 		}
 
-	static pointer gethex4(Self self,int *cpointptr) {
+	static pointer gethex(Self self,int digits,int *cpointptr) {
 		char buf[8];
-		for(int j=0;j<4;++j) {
+		for(int j=0;j<digits;++j) {
 			int cc=jsn_getCc(self); if (cc==EOF) abortP("EOF Hex[%d]",j);
 			if (!ishexchar(cc)) abortP("Bad Hex[%d]= #%d",j,cc);
 			buf[j]=cc;
 			}
-		buf[4]=0;
-		*cpointptr=(int)strtoll(buf,0,16);
+		buf[digits]=0;
+		*cpointptr=(int)coda_strtoull(buf,0,16);
 		return(self);
 		}
 
 	static pointer jsnLoadKey(Self self,Char *extra,int thequote) {
 		int cc,p=0;
-		int size=jsn_ltSize(self,thequote); if (size==EOF) abortP("EOF loading KEY.");
-		if ((huge)size+8 > Memory_alocO_max())
-			abortP("string of %d bytes is too large, the limit is %lld.",size,(long long)Memory_alocO_max()-8);
+		huge fullsize=jsn_ltSize(self,thequote); if (fullsize==EOF) abortP("EOF loading KEY.");
+		if (fullsize+8 > Memory_alocO_max())
+			abortP("string of %lld bytes is too large, the limit is %lld.",
+				(huge)fullsize,(huge)Memory_alocO_max()-8);
+		int size=(int)fullsize;
+
 		cleanO Char temp=(size<=ALEN ? 0 : newOC(Char,size+8));
 		if (temp && !extra) abortP("Item too large: %d w/o extra",size);
 		char *buffer=(temp ? temp : _ a);
@@ -2569,8 +2695,21 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 				ei (cc=='t') cc='\t';
 				ei (cc=='r') cc='\r';
 				ei (cc=='n') cc='\n';
-				ei (cc=='u') {
-					int cpoint=0; if (!gethex4(self,&cpoint)) return(0);
+				ei (cc=='v') cc='\v';
+				ei (cc=='\n') continue;
+				ei (cc=='\r') {
+					if (_ blob[_ pos]=='\n') jsn_getCc(self);
+					continue;
+					}
+				ei (cc==0xE2 && _ blob[_ pos]==0x80 && (_ blob[_ pos+1]&0xFE)==0xA8) {
+					_ pos+=2;
+					continue;
+					}
+				ei (cc=='u' || cc=='x' || cc=='0') {
+					int cpoint=0;
+					if (cc=='0' && cc_is09(_ blob[_ pos])) abortP("bad escape \\0%c in a string",_ blob[_ pos]);
+					if (cc!='0' && !gethex(self,(cc=='u' ? 4 : 2),&cpoint)) return(0);
+
 					if (0xD800==(cpoint &0xFC00)) {
 						cc=jsn_getCc(self);
 						if (cc!='\\') {
@@ -2582,7 +2721,7 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 								jsn_ungetCc(self,c2!=EOF ? 2 : 1);
 								}
 							  else {
-								int lowsur=0; if (!gethex4(self,&lowsur)) return(0);
+								int lowsur=0; if (!gethex(self,4,&lowsur)) return(0);
 								if (0xDC00!=(lowsur &0xFC00)) abortP("Bad low surrogate 0x%04x",lowsur);
 								cpoint=(((cpoint &0x3FF)<<10 | (lowsur &0x3FF))+0x10000);
 								if (cpoint==UTF8max)
@@ -2599,7 +2738,7 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 						if (hasFlag(PLIST_Strict)) abortP("unpaired surrogate \\u%04X in a string",cpoint);
 						cpoint=0xFFFD;
 						}
-					if (p+4>=size) abortP("String too large. %d (extra %p) Never?",p,extra);
+					if (p+4>size) abortP("String too large. %d (extra %p) Never?",p,extra);
 					char *buff=buffer+p;
 					char *endcp=uc_encode(buff,cpoint,0);
 					int len=endcp-buff; if (len<1 || len>4) len=0;
@@ -2631,13 +2770,19 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 				break;
 				}
 			afterComma=false;
-			if (key==kComma || key==kColon || !isa_(key,Char)) abortP("Bad Dictionary key?");
+			char *name=(isa_(key,Char) ? (char *)key : 0);
+			if (!name && !hasFlag(PLIST_Strict)) {
+				if (isa_(key,Bool))    name=(*(Bool)key ? "true" : "false");
+				if (isa_JsonNull(key)) name="null";
+				}
+			if (key==kComma || key==kColon || !name) abortP("Bad Dictionary key?");
 
 			cleanO Obj colon=jsnLoadItem(self,0,0); if (!colon) return(0);
 			if (colon!=kColon) abortP("Dict: missing colon?");
 
 			cleanO Obj obj=jsnLoadItem(self,0,0); if (!obj) return(0);
-			Dict_set(dict,key,obj);
+			if (obj==kComma || obj==kColon) abortP("Dict: missing value?");
+			Dict_set(dict,name,obj);
 			cleanO Obj comma=jsnLoadItem(self,ender,0); if (!comma) return(0);
 			if (comma==ender) break;
 			if (comma!=kComma) abortP("Dict: missing comma?");
@@ -2705,20 +2850,19 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 
 		if (!hex && (cc_inString('.',string) || cc_inString('e',string) || cc_inString('E',string))) {
 			errno=0; char *end=0;
-			double dval=strtod(string,&end);
+			double dval=coda_strtod(string,&end);
 			if (*end) abortP("'%s' is not a number",string);
 			if (errno==ERANGE && dval>-1.0 && dval<1.0) errno=0;
 			if (errno) abortP("'%s' is out of range for a double",string);
 
-			char buf[64]; snprintf(buf,sizeof(buf),"%.17g",dval);
+			char buf[64]; coda_snprintf(buf,sizeof(buf),"%.17g",dval);
 			if (!isfinite(dval) || cc_inString('.',buf) || cc_inString('e',buf) || cc_inString('E',buf))
 				return Real_Value(dval);
 			return Huge2_FromString(buf);
  			}
+		if (hex && *string=='-') return negativeHex(string+3);
 		return Huge2_FromString(string);
 		}
-		Data Data_FromString(Data self,char *string);
-		DateString DateString_FromString(DateString self,char *str);
 
 	static bool nameCc(int cc,bool notfirst) {
 		cc&=0xFF;
@@ -2726,6 +2870,33 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 		if ( (cc>='a' && cc<='z') || (cc>='A' && cc<='Z') || cc=='_' || cc=='$') return(1);
 		if (notfirst && (cc>='0' && cc<='9') ) return(1);
 		return(0);
+		}
+
+	static bool nameAt(Self self,int pos) {
+		return(pos<_ blobNel && nameCc(_ blob[pos],1) && !jsnSpace(self,pos));
+		}
+
+	static int signedNanInf(Self self) {
+		static const char *names[]={"infinity","inf","nan"};
+		const uchar *s=_ blob+_ pos; int room=_ blobNel-_ pos;
+		if (room<1 || (s[0]!='-' && s[0]!='+')) return(0);
+		for(int i=0;i<3;++i) {
+			const char *name=names[i]; int j=0;
+			while(name[j] && j+1<room && (s[j+1]|0x20)==name[j]) ++j;
+			if (name[j]==0 && !nameAt(self,_ pos+j+1)) return(j+1);
+			}
+		return(0);
+		}
+
+	static pointer nameEscape(Self self,char *buf,int *lenptr,bool notfirst) {
+		int cc=jsn_getCc(self),cpoint=0;
+		if (cc!='u') abortP("'\\' in a name without quotes: only \\uXXXX is allowed");
+		if (!gethex(self,4,&cpoint)) return(0);
+		int len=(char *)uc_encode(buf,cpoint,0)-buf; buf[len]=0;
+		bool ok=(cpoint<128 ? nameCc(cpoint,notfirst) : !json5Space((uchar *)buf,len) && !uc_faults(buf));
+		if (!ok) abortP("\\u%04X is not allowed in a name without quotes",cpoint);
+		*lenptr=len;
+		return(self);
 		}
 
 	static void jsndecLevel(const void *vp) {
@@ -2739,8 +2910,30 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 		const $CLEANUP(jsndecLevel) Self selfcopy= self;
 			jsnSelfNOP(selfcopy);
 
-		int cc=jsn_getCc(self);
-		while(cc==32 || cc=='\t' || cc=='\r' || cc=='\n') cc=jsn_getCc(self);
+		int cc;
+		while(1) {
+			cc=jsn_getCc(self);
+			if (cc==32 || cc=='\t' || cc=='\r' || cc=='\n') continue;
+			if (cc==EOF) break;
+			int nspace=jsnSpace(self,_ pos-1);
+			if (nspace) { _ pos+=nspace-1; continue; }
+			if (cc!='/') break;
+			if (hasFlag(PLIST_Strict)) abortP("comments are not allowed in strict JSON");
+			cc=jsn_getCc(self);
+			bool toeol=(cc=='/');
+			if (!toeol && cc!='*') abortP("Comment start? Slash with out Slash or asterisk.");
+			int stars=0;
+			while(1) {
+				cc=jsn_getCc(self); if (cc==EOF) break;
+				if (toeol && cc=='\n') break;
+				if (!toeol) {
+					if (stars && cc=='/') break;
+					if (cc=='*') ++stars;
+					  else         stars=0;
+					}
+				}
+			}
+
 		if (cc==EOF) abortP("End of File?");
 
 		if (ender && *ender==cc) return(ender);
@@ -2789,56 +2982,56 @@ void Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 
 		if (cc_inString(cc,"0123456789-.+")) {
 			jsn_ungetCc(self,1);
+
+			int nlen=(hasFlag(PLIST_Strict) ? 0 : signedNanInf(self));
+			if (nlen) {
+				char name[16]; memcpy(name,_ blob+_ pos,nlen); name[nlen]=0;
+				if (top) OAbort("unquoted string as only/top object? (%s)",name);
+				_ pos+=nlen;
+				return Char_Value(name);
+				}
+
 			return ptrNumber(self);
 			}
 
-		if (nameCc(cc,0)) {
-			char name[512+2]={cc};
-			int j=0;
-			for(j=1;j<(int)sizeof(name)-1;++j) {
-				cc=jsn_getCc(self); if (cc==EOF) break;
-				if (!nameCc(cc,1)) { jsn_ungetCc(self,1); break; }
-				name[j]=cc;
-				}
-			name[j]=0;
-			if (j>=(int)sizeof(name)-1) {
-				int nx=jsn_getCc(self);
-				if (nx!=EOF) {
-					jsn_ungetCc(self,1);
-					if (nameCc(nx,1)) abortP("unquoted name is longer than %d characters",(int)sizeof(name)-2);
+		bool escapes=!hasFlag(PLIST_Strict);
+		if (nameCc(cc,0) || (cc=='\\' && escapes)) {
+			enum { NAMEMAX=512 };
+			char name[NAMEMAX+8]; int j=0; bool escaped=0;
+			jsn_ungetCc(self,1);
+			while(j<=NAMEMAX) {
+				if (escapes && _ pos<_ blobNel && _ blob[_ pos]=='\\') {
+					++_ pos; escaped=1;
+					int len=0; if (!nameEscape(self,name+j,&len,j>0)) return(0);
+					j+=len; continue;
 					}
-				}
-			if (cs_exact(name,"true"))  return Bool_Value(1);
-			if (cs_exact(name,"false")) return Bool_Value(0);
-			if (cs_exact(name,"null"))  return JsonNull_Value();
-			if (hasFlag(PLIST_Strict)) abortP("unquoted string '%s' (strict JSON needs double quotes)",name);
-			if (top) OAbort("unquoted string as only/top object? (%s)",name);
-			return Char_Value(name);
-			}
+				if (j && !nameAt(self,_ pos)) break;
+				name[j++]=jsn_getCc(self);
+ 				}
+ 			name[j]=0;
 
-		if (cc=='/') {
-			if (hasFlag(PLIST_Strict)) abortP("comments are not allowed in strict JSON");
-			cc=jsn_getCc(self);
-			bool toeol=(cc=='/');
-			if (!toeol && cc!='*') abortP("Comment start? Slash with out Slash or asterisk.");
-			int stars=0;
-			while(1) {
-				cc=jsn_getCc(self); if (cc==EOF) break;
-				if (toeol && cc=='\n') break;
-				if (!toeol) {
-					if (stars && cc=='/') break;
-					if (cc=='*') ++stars;
-					  else         stars=0;
-					}
-				}
-			return jsnLoadItem(self,ender,top);
+			if (j>NAMEMAX) abortP("unquoted name is longer than %d characters",NAMEMAX);
+			if (!escaped) {
+				if (cs_exact(name,"true"))  return Bool_Value(1);
+				if (cs_exact(name,"false")) return Bool_Value(0);
+				if (cs_exact(name,"null"))  return JsonNull_Value();
+ 				}
+
+ 			if (hasFlag(PLIST_Strict)) abortP("unquoted string '%s' (strict JSON needs double quotes)",name);
+ 			if (top) OAbort("unquoted string as only/top object? (%s)",name);
+			if (uc_faults(name)) abortP("Non-UTF8 unquoted string(%s)",name);
+			return Char_Value(name);
 			}
 
 		abortP("Bad char: 0x%02x?",cc);
 		}
 
 	static bool jsnTrailingOk(Self self) {
-		_ pos=white_comm_skip(_ pos,_ blobNel,_ blob,!hasFlag(PLIST_Strict) );
+		while(1) {
+			_ pos=white_comm_skip(_ pos,_ blobNel,_ blob,!hasFlag(PLIST_Strict) );
+			int nspace=jsnSpace(self,_ pos); if (!nspace) break;
+			_ pos+=nspace;
+			}
 		if (_ pos < _ blobNel) abortP("characters after the JSON value");
 		return(true);
 		}
@@ -2873,16 +3066,23 @@ Obj Json_FromBlock(int count,pointer block,uhuge flags) {
 	return keepO(obj);
 	}
 
-static int json_encodedLength(char *a) {
-	int len=0;
-	for(int j=0;a[j];++j) {
-		int cc=a[j]&0xFF;
-		if (cc=='/' || cc=='\\' || cc=='\"') len+=2;
-		ei (cc<32) len+=6;
-		else ++len;
-		}
-	return(len);
-	}
+static huge json_encodedLength(char *a,uhuge flags) {
+	bool noes=hasFlag2(JSON_NoEscapeSlash);
+	bool html=hasFlag2(JSON_HTML);
+	bool nelf=hasFlag2(JSON5_NoEscLF);
+	huge len=0; int lcc=0;
+ 	for(int j=0;a[j];++j) {
+ 		int cc=a[j]&0xFF;
+		bool es= ( (!noes && !html) || (html && lcc=='<'));
+		if ( (es && cc=='/') || cc=='\\' || cc=='\"') len+=2;
+		ei (nelf && cc=='\n') ++len;
+		ei (cc=='\t' || cc=='\n' || cc=='\r' || cc=='\f' || cc=='\b') len+=2;
+ 		ei (cc<32) len+=6;
+ 		else ++len;
+		lcc=cc;
+ 		}
+ 	return(len);
+ 	}
 
 char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,uhuge flags) {
 	bool noes=hasFlag2(JSON_NoEscapeSlash);
@@ -2890,8 +3090,13 @@ char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,uhuge flags
 	bool nelf=hasFlag2(JSON5_NoEscLF);
 	bufsize-=4;
 	if (extra) {
-		int size=json_encodedLength(a)+1;
-		if (size>bufsize) { bufsize=size; buffer=alocO(size); *extra=buffer; }
+		huge size=json_encodedLength(a,flags)+1;
+		if (size>bufsize) {
+			if (size>Memory_alocO_max())
+				OAbort("%s; text is %lld bytes encoded, the limit is %lld.",
+					__func__,(huge)size,(huge)Memory_alocO_max());
+			bufsize=(int)size; buffer=alocO(bufsize); *extra=buffer;
+			}
 		}
 	int k=0,lcc=0;
 	for(int j=0;a[j];++j) {
@@ -2909,7 +3114,7 @@ char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,uhuge flags
 			ei (cc=='\b') cc='b';
 			else {
 				char temp[16]; snprintf(temp,sizeof(temp),"u%04X",cc);
-				if (k+6>=bufsize) OAbort("%s; Overflow %d.",__func__,k);
+				if (k+6>bufsize) OAbort("%s; Overflow %d.",__func__,k);
 				cs_copy(buffer+k,temp);
 				k+=cs_length(temp);
 				lcc=0;
@@ -2927,6 +3132,7 @@ char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,uhuge flags
 	#define BLEN (4096+4096)
 	typedef struct PLPTR6_ {
 		int  iLevel,indent;
+		bool failed;
 		huge nodes;
 		uhuge flags;
 		char b[BLEN+16];
@@ -2936,7 +3142,7 @@ char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,uhuge flags
 	#undef  Self
 	#define Self PLPTR6
 
-	#define ePrintf(...) self->oprintf(self->stream,__VA_ARGS__)
+	#define ePrintf(...) ((void)( self->oprintf(self->stream,__VA_ARGS__)<0 && (self->failed=1) ))
 
 	#define isPretty()       (self->flags & JSON_Pretty)
 
@@ -2966,6 +3172,7 @@ Obj Json_toStream(Obj stream,Obj container,uhuge flags) {
 
 	if (!jsn_saveItem(self,container,2)) return(0);
 	pretty("\n");
+	if (_ failed) OAbort("stream write error?");
 	return(container);
 	}
 
@@ -3017,14 +3224,16 @@ Obj Json_toStream(Obj stream,Obj container,uhuge flags) {
 		ei (isa_(obj,Real)) {
 			double rval=( *(Real)obj );
 			if (!isfinite(rval)) OAbort("Non finite Real Value?");
-			ePrintf("%.17g",rval);
+			char buf[64]; coda_snprintf(buf,sizeof(buf),"%.17g",rval);
+			ePrintf("%s",buf);
 			}
 		ei (isa_(obj,Huge)) ePrintf("%s",aa);
 		ei (isa_(obj,Data)) {
 			if (hasFlag(PLIST_Strict)) OAbort("Strict: <data> is not supported in JSON.");
 			ePrintf("{\"CF$Data\":\"");
-			if (hasFlag(JSON_Pretty) && hasFlag(JSON5_NoEscLF))
-				Json_data2os(_ oprintf,_ stream,aa,_ flags);
+			if (hasFlag(JSON_Pretty) && hasFlag(JSON5_NoEscLF)) {
+				if (!Json_data2os(_ oprintf,_ stream,aa,_ flags)) _ failed=1;
+				}
 			  else ePrintf("%s",aa);
 			ePrintf("\"}");
 			}
@@ -3067,16 +3276,19 @@ Obj Json_toStream(Obj stream,Obj container,uhuge flags) {
 	static pointer json_3Dict(Self self,Dictionary container) {
 		ePrintf("{"); pretty("\n");
 		++_ indent;
-		int j,nel=Dictionary_get_count(container);
-		cleanO Pointer vector=Dictionary_AllKeys(container);
+		int j,nel=Dictionary_count(container);
+		cleanC Pointer vector=Dictionary_AllKeysC(container);
 		if (!hasFlag(PLIST_UnsortedDict)) pointer_sort2(vector,nel,strcmp);
 		for(j=0;j<nel;++j) {
 			if (j) { ePrintf(","); pretty("\n"); }
 			char *cp=vector[j];
 			Obj obj=Dictionary_keywordFromWord(cp)->item;
-			if (!Json_stringEncode(BLEN,_ b,cp,0,_ flags)) return(0);
 			jsn_indentEqn(self);
-			if (!jprints(self,_ b)) return(0);
+			{ Char extra=0;
+				if (!Json_stringEncode(BLEN,_ b,cp,&extra,_ flags)) return(0);
+				cleanO Char temp=extra;
+				if (!jprints(self,(temp?temp:_ b))) return(0);
+				}
 			if (isPretty()) ePrintf(" : "); else ePrintf(":");
 			if (!jsn_saveItem(self,obj,0)) return(0);
 			}
@@ -3092,7 +3304,8 @@ Obj Json_toStream(Obj stream,Obj container,uhuge flags) {
 	static pointer jsn_saveItem(Self self,Obj obj,int isArray) {
 		if (++_ iLevel>MAX_PLEVEL) OAbort("too many levels(%d). Circular?",_ iLevel);
 		if (++_ nodes>PLIST_MAX_NODES)
-			OAbort("more than %d nodes; shared containers expanding?",(int)PLIST_MAX_NODES);
+ 			OAbort("more than %d nodes; shared containers expanding?",(int)PLIST_MAX_NODES);
+		if (_ failed) OAbort("stream write error?");
 
 		if (isa_(obj,Dictionary)) {
 			if (!json_3Dict(self,obj)) return(0);
@@ -3233,7 +3446,7 @@ Array Char_Split(char* string,char* delimiter) {
 	Array array=newO(Array);
 	while(1) {
 		int p=cs_pos(delimiter,string); if (p==EOF) break;
-		Char hunk=Char_F("%.*s",p,string);
+		Char hunk=Char_Fmax("%.*s",p,string);
 		Array_takeObject(array,hunk);
 		string+=(p+cs_length(delimiter));
 		}
@@ -3365,7 +3578,7 @@ int4 cs_toInt4(const char *string) {
 	}
 
 double cs_toReal(const char *string) {
-	return strtod(string,0);
+	return coda_strtod(string,0);
 	}
 
 char* cs_cap(char *str) { char* org=str;
@@ -3467,4 +3680,2871 @@ int file_typeCode(char *path,bool reportlinks) {
 		default: 		return('u');
 		}
 	}
+
+	#include <locale.h>
+	#include <stdatomic.h>
+
+	#if defined(_WIN32)
+		#define locale_t            _locale_t
+		#define newC_locale()       _create_locale(LC_ALL,"C")
+		#define freelocale          _free_locale
+		#define strtod_l            _strtod_l
+		#define strtof_l            _strtof_l
+		#define strtoull_l          _strtoui64_l
+	#else
+		#define newC_locale()       newlocale(LC_ALL_MASK,"C",(locale_t)0)
+	#endif
+	#ifdef __APPLE__
+		#include <xlocale.h>
+	#endif
+	#if defined(__linux__) && !defined(__GLIBC__)
+		#define strtoull_l(str,end,base,loc) strtoull(str,end,base)
+	#endif
+
+	static locale_t coda_Clocale(void) {
+		static _Atomic(locale_t) made;
+		locale_t loc=atomic_load(&made); if (loc) return(loc);
+		locale_t first=0; loc=newC_locale();
+		if (!loc) Die_("cannot make a C locale");
+		if (atomic_compare_exchange_strong(&made,&first,loc)) return(loc);
+		freelocale(loc);
+		return(first);
+		}
+
+double coda_strtod(const char *str,char **end) { return strtod_l(str,end,coda_Clocale()); }
+
+float coda_strtof(const char *str,char **end) { return strtof_l(str,end,coda_Clocale()); }
+
+uhuge coda_strtoull(const char *str,char **end,int base) { return strtoull_l(str,end,base,coda_Clocale()); }
+
+int $FORMAT34 coda_snprintf(char *buf,size_t size,const char *format,...) {
+	locale_t loc=coda_Clocale();
+	va_list ap; va_start(ap,format);
+	#if defined(_WIN32)
+		int len=_vsnprintf_l(buf,size,format,loc,ap); if (size) buf[size-1]=0;
+	#elif defined(__APPLE__)
+		int len=vsnprintf_l(buf,size,loc,format,ap);
+	#else
+		locale_t was=uselocale(loc);
+		int len=vsnprintf(buf,size,format,ap);
+		uselocale(was);
+	#endif
+	va_end(ap);
+	return(len);
+	}
+
+	#include <math.h>
+
+	#define CSRC_MAX_NODES (1<<20)
+	#define CSRC_MAX_LEVEL 100
+	#define CSRC_MAX_FUN   250
+	#define CSRC_MAX_LINE  100
+
+	#define BLEN 4096
+	typedef struct CSRC_ {
+		int  iLevel,used,vars,funs;
+		bool failed;
+		int  nodes,room;
+		int  *sizes;
+		uhuge flags;
+		char *name;
+		oPrintf oprintf;
+		Obj stream;
+		char b[BLEN+16];
+		} *CSRC;
+	#undef  Self
+	#define Self CSRC
+
+	static void cFlush(Self self) {
+		_ b[_ used]=0;
+		if (_ used && _ oprintf(_ stream,"%s",_ b)<0) _ failed=1;
+		_ used=0;
+		}
+
+	static void cPutc(Self self,int cc) {
+		if (_ used>=BLEN) cFlush(self);
+		_ b[_ used++]=cc;
+		}
+
+	static void cPuts(Self self,const char *str) { while(*str) cPutc(self,*str++); }
+
+	#define cPrintf(...) ({ char _buf[400]; snprintf(_buf,sizeof(_buf),__VA_ARGS__); cPuts(self,_buf); })
+
+	static int cPlain(const uchar *str,bool utf8) {
+		int cc=(*str);
+		if (cc<0x20 || cc==0x7F) return(0);
+		if (cc<0x80) return(1);
+		if (!utf8 || cc<0xC2 || (cc==0xC2 && str[1]<0xA0)) return(0);
+		if (cc<0xE0) return(2);
+		if (cc<0xF0) {
+			int code=(cc&15)<<12 | (str[1]&63)<<6 | (str[2]&63);
+			if ((code>=0x200B && code<=0x200F) || (code>=0x2028 && code<=0x202E) ||
+				(code>=0x2060 && code<=0x206F)) return(0);
+			if (code==0x061C || code==0xFEFF || code>=0xFFFE) return(0);
+			return(3);
+			}
+		return(0==memcmp(str,"\xF4\x8F\xBF\xBF",4) ? 0 : 4);
+		}
+
+	static void cString(Self self,const uchar *str,int len,bool utf8) {
+		int col=0,last=0;
+		cPutc(self,'\"');
+		for(int j=0;j<len;) {
+			int cc=str[j],size=cPlain(str+j,utf8); bool newline=0;
+			if (col>=CSRC_MAX_LINE) { cPuts(self,"\"\n\t\t\""); col=0; last=0; }
+			if (size) {
+				if (cc=='\\' || cc=='\"' || (cc=='?' && last=='?')) { cPutc(self,'\\'); ++col; }
+				for(int k=0;k<size;++k) cPutc(self,str[j+k]);
+				col+=size; j+=size; last=cc;
+				continue;
+				}
+			if (cc=='\n')  { cPuts(self,"\\n"); col+=2; newline=utf8; }
+			ei (cc=='\t')  { cPuts(self,"\\t"); col+=2; }
+			else           { cPrintf("\\%03o",cc); col+=4; }
+			++j; last=0;
+			if (newline && j<len && col>20) col=CSRC_MAX_LINE;
+			}
+		cPutc(self,'\"');
+		}
+	static void cText(Self self,char *str) { cString(self,(uchar *)str,cs_length(str),!uc_faults(str)); }
+
+	static void cHuge(Self self,huge value) {
+		if (value==INT64_MIN) cPuts(self,"-9223372036854775807LL-1");
+		  else cPrintf("%lldLL",value);
+		}
+
+	static void cReal(Self self,double value,bool single) {
+		if (isnan(value)) { cPuts(self,"NAN"); return; }
+		if (isinf(value)) { cPuts(self,(value<0 ? "-INFINITY" : "INFINITY")); return; }
+		char buf[64];
+		for(int j=(single ? 6 : 15);j<=(single ? 9 : 17);++j) {
+			coda_snprintf(buf,sizeof(buf),"%.*g",j,value);
+			if (single ? coda_strtof(buf,0)==(float)value : coda_strtod(buf,0)==value) break;
+			}
+		cPuts(self,buf);
+		if (!cc_inString('.',buf) && !cc_inString('e',buf)) cPuts(self,".0");
+		if (single) cPutc(self,'f');
+		}
+
+	enum { Num_None=0, Num_Huge, Num_Real, Num_Float, Num_Int4, Num_Short };
+	static int cNumKind(Obj obj) {
+		if (isa_(obj,Huge))  return(Num_Huge);
+		if (isa_(obj,Real))  return(Num_Real);
+		if (isa_(obj,Float)) return(Num_Float);
+		if (isa_(obj,Int4))  return(Num_Int4);
+		if (isa_(obj,Short)) return(Num_Short);
+		return(Num_None);
+		}
+
+	static void cNumber(Self self,Obj obj,int kind,int j) {
+		if (kind==Num_Huge)  cHuge(self,((Huge)obj)[j]);
+		if (kind==Num_Real)  cReal(self,((Real)obj)[j],0);
+		if (kind==Num_Float) cReal(self,((Float)obj)[j],1);
+		if (kind==Num_Short) cPrintf("%d",((Short)obj)[j]);
+		if (kind==Num_Int4) {
+			int4 value=((Int4)obj)[j];
+			if (value==INT32_MIN) cPuts(self,"-2147483647-1"); else cPrintf("%d",value);
+			}
+		}
+
+	static bool cIsOs(Obj obj) { return(isa_(obj,Char) && !isa_(obj,DateString)); }
+
+	static pointer cLeaf(Self self,Obj obj) {
+		static char *clas[]={"","Huge","Real","Float","Int4","Short"};
+		static char *type[]={"","huge","double","float","int4","short"};
+		if (isa_JsonNull(obj)) { cPuts(self,"JsonNull_Value()"); return(self); }
+		if (isa_(obj,HugeUID)) {
+			cPuts(self,"HugeUID_Value("); cHuge(self,*(HugeUID)obj); cPutc(self,')');
+			return(self);
+			}
+		if (isa_(obj,DateString)) {
+			if (!DateString_toGmtime(obj)) return(0);
+			cPuts(self,"DateString_Value("); cText(self,obj); cPutc(self,')');
+			return(self);
+			}
+		if (cIsOs(obj))     { cPuts(self,"Os("); cText(self,obj); cPutc(self,')'); return(self); }
+		if (isa_(obj,Bool)) { cPrintf("Bool_Value(%d)",*(Bool)obj); return(self); }
+		if (isa_(obj,Data)) {
+			int count=Data_count((Data)obj);
+			cPrintf("Data_NewBlock(0,%d,",count); cString(self,obj,count,0); cPutc(self,')');
+			return(self);
+			}
+		int kind=cNumKind(obj); if (!kind) OAbort("class[%s] is not supported in C source.",kindO(obj));
+		int count=Root_count(obj);
+		if (count==1) {
+			cPrintf("%s_Value(",clas[kind]); cNumber(self,obj,kind,0); cPutc(self,')');
+			return(self);
+			}
+		cPrintf("%s_NewBlock(0,%d,(%s[]){",clas[kind],count,type[kind]);
+		for(int j=0;j<count;++j) {
+			if (j) cPutc(self,',');
+			if (j%10==0 && count>10) cPuts(self,"\n\t\t");
+			cNumber(self,obj,kind,j);
+			}
+		cPuts(self,"})");
+		return(self);
+		}
+
+	typedef struct CSRCKIDS_ { Obj obj; Pointer keys; int nel; } Kids;
+
+	static void cKidsClean(const Kids *kids) { free(kids->keys); }
+	#define cleanKids const $CLEANUP(cKidsClean) Kids
+
+	static Kids cKids(Self self,Obj obj) {
+		Kids kids={obj,0,0};
+		if (isa_(obj,Array)) kids.nel=Array_get_count(obj);
+		ei (isa_(obj,Dictionary)) {
+			kids.nel=Dictionary_count((Dictionary)obj);
+			kids.keys=Dictionary_AllKeysC(obj);
+			if (!hasFlag(PLIST_UnsortedDict)) pointer_sort2(kids.keys,kids.nel,strcmp);
+			}
+		return(kids);
+		}
+	static Obj cKid(const Kids *kids,int j) {
+		if (!kids->keys) return Array_subInt(kids->obj,j);
+		return Dictionary_keywordFromWord((char *)kids->keys[j])->item;
+		}
+
+	static bool isBox(Obj obj) { return(isa_(obj,Array) || isa_(obj,Dictionary)); }
+
+	static pointer cMeasure(Self self,Obj obj) {
+		if (++_ iLevel>CSRC_MAX_LEVEL) OAbort("too many levels(%d). Circular?",_ iLevel);
+		if (_ nodes>=CSRC_MAX_NODES)
+			OAbort("more than %d nodes; shared containers expanding?",(int)CSRC_MAX_NODES);
+		if (_ nodes>=_ room) {
+			int room=(_ room ? _ room*2 : 1024);
+			int *more=realloc(_ sizes,room*sizeof(int)); if (!more) OAbort("out of memory");
+			_ sizes=more; _ room=room;
+			}
+		int index=_ nodes++;
+		if (isBox(obj)) {
+			cleanKids kids=cKids(self,obj);
+			for(int j=0;j<kids.nel;++j) if (!cMeasure(self,cKid(&kids,j))) return(0);
+			}
+		_ sizes[index]=_ nodes-index;
+		--_ iLevel;
+		return(self);
+		}
+
+	static void cVar(Self self,Obj box,int var) { cPrintf("%c%d",(isa_(box,Array) ? 'a' : 'd'),var); }
+
+	static void cOpen(Self self,Obj box,int var) {
+		char *clas=(isa_(box,Array) ? "Array" : "Dictionary");
+		cPrintf("\t%s ",clas); cVar(self,box,var); cPrintf("=newO(%s);\n",clas);
+		Char name=(isa_(box,Array) ? Array_name((Array)box) : Dictionary_name((Dictionary)box));
+		if (isa_(box,Array) && Array_isaSet(box)) {
+			cPuts(self,"\tArray_toaSet("); cVar(self,box,var); cPuts(self,");\n"); }
+		ei (name && *name) {
+			cPrintf("\t%s_set_name(",clas); cVar(self,box,var); cPutc(self,',');
+				cText(self,name); cPuts(self,");\n");
+			}
+		}
+
+	static pointer cAdd(Self self,const Kids *kids,int j,int var,int index,int fun) {
+		Obj obj=cKid(kids,j); int inside=0; bool box=isBox(obj);
+		if (_ failed) OAbort("stream write error?");
+		if (box && !fun) {
+			inside=++_ vars;
+			cOpen(self,obj,inside);
+			cleanKids more=cKids(self,obj);
+			++index;
+			for(int k=0;k<more.nel;++k) {
+				if (!cAdd(self,&more,k,inside,index,0)) return(0);
+				index+=_ sizes[index];
+				}
+			}
+		bool null=(!kids->keys && !obj);
+		bool take=!(null || cIsOs(obj));
+		if (kids->keys) cPuts(self,(take ? "\tDictionary_takeKey(" : "\tDictionary_setKey("));
+		  else          cPuts(self,(take ? "\tArray_takeObject("    : "\tArray_addObject("));
+		cVar(self,kids->obj,var); cPutc(self,',');
+		if (kids->keys) { cText(self,(char *)kids->keys[j]); cPutc(self,','); }
+		if (fun)   cPrintf("%s_%d()",_ name,fun);
+		ei (box)   cVar(self,obj,inside);
+		ei (null)  cPutc(self,'0');
+		else       { if (!cLeaf(self,obj)) return(0); }
+		cPuts(self,");\n");
+		return(self);
+		}
+
+	static int cFunction(Self self,Obj box,int index,bool top) {
+		cleanKids kids=cKids(self,box);
+		cleanC Int4 funs=allocC(((size_t)kids.nel+1)*sizeof(int4));
+		int j,at=index+1,cost=0;
+		for(j=0;j<kids.nel;++j) {
+			int size=_ sizes[at];
+			if (size>CSRC_MAX_FUN) { funs[j]=cFunction(self,cKid(&kids,j),at,0); if (!funs[j]) return(0); }
+			cost+=(funs[j] ? 1 : size); at+=size;
+			}
+
+		int first=0,last=0;
+		if (cost>CSRC_MAX_FUN) {
+			at=index+1; cost=0;
+			for(j=0;j<kids.nel;++j) {
+				int size=(funs[j] ? 1 : _ sizes[at]);
+				if (!last || cost+size>CSRC_MAX_FUN) {
+					if (last) cPuts(self,"\t}\n\n");
+					last=++_ funs; if (!first) first=last;
+					cPrintf("static void %s_%d(%s ",_ name,last,(kids.keys ? "Dictionary" : "Array"));
+					cVar(self,box,0); cPuts(self,") {\n");
+					_ vars=0; cost=0;
+					}
+				if (!cAdd(self,&kids,j,0,at,funs[j])) return(0);
+				cost+=size; at+=_ sizes[at];
+				}
+			cPuts(self,"\t}\n\n");
+			}
+
+		int fun=++_ funs;
+		if (top) cPrintf("Obj %s(void) {\n",_ name);
+		  else   cPrintf("static Obj %s_%d(void) {\n",_ name,fun);
+		_ vars=0; cOpen(self,box,0);
+		if (first) {
+			for(j=first;j<=last;++j) { cPrintf("\t%s_%d(",_ name,j); cVar(self,box,0); cPuts(self,");\n"); }
+			}
+		else {
+			at=index+1;
+			for(j=0;j<kids.nel;++j) {
+				if (!cAdd(self,&kids,j,0,at,funs[j])) return(0);
+				at+=_ sizes[at];
+				}
+			}
+		cPuts(self,"\treturn("); cVar(self,box,0); cPuts(self,");\n\t}\n");
+		if (!top) cPutc(self,'\n');
+		return(fun);
+		}
+
+static bool cNameOk(char *name) {
+	static char *words[]={"auto","break","case","char","const","continue","default","do","double",
+		"else","enum","extern",
+		"float","for","goto","if","inline","int","long","main","register","restrict","return","short",
+		"signed","sizeof","static",
+		"struct","switch","typedef","union","unsigned","void","volatile","while",0};
+	if (!name || !*name || cc_is09(*name) || strnlen(name,201)>200) return(0);
+	for(int j=0;name[j];++j) if (!(cc_isAlpha(name[j]) || cc_is09(name[j]) || name[j]=='_')) return(0);
+	for(int j=0;words[j];++j) if (cs_exact(words[j],name)) return(0);
+	return(1);
+	}
+
+	static void cSizesClean(const void *vp) { free((*(Self *)vp)->sizes); }
+
+Obj CSource_toStream(Obj stream,Obj container,char *name,uhuge flags) {
+	if (!stream)    OAbort("Void stream?");
+	if (!container) OAbort("Void container?");
+
+	if (PList_knownFmtBad(flags,PLIST_CSource)) OAbort("bad flags 0x%llx for C source.",flags);
+	if (!cNameOk(name)) OAbort("'%.200s' cannot be the name of a C function.",(name ? name : ""));
+
+	oPrintf oprintf=(pointer)fprintf;
+	if (hasFlag2(PLIST_ObjectStream)) {
+		oprintf=OResponds(stream,oPrintf);
+		if (!oprintf) OAbort("stream does not respond to: %s",sig_oPrintf);
+		}
+	Self self=alocS(sizeat(Self));
+		_ flags=flags;
+		_ name=name;
+		_ oprintf=oprintf;
+		_ stream=stream;
+	const $CLEANUP(cSizesClean) Self selfcopy=self; (void)selfcopy;
+
+	if (!cMeasure(self,container)) return(0);
+
+	cPuts(self,"/* Generated by Coda-P.  Each call of "); cPuts(self,name);
+cPuts(self,"() makes a new copy: free it with freeO(). */\n\n#include <coda-p.h>\n#include <math.h>\n\nObj ");
+	cPuts(self,name); cPuts(self,"(void);\n\n");
+
+	if (isBox(container)) { if (!cFunction(self,container,0,1)) return(0); }
+	  else {
+		cPuts(self,"Obj "); cPuts(self,name); cPuts(self,"(void) {\n\treturn(");
+		if (!cLeaf(self,container)) return(0);
+		cPuts(self,");\n\t}\n");
+		}
+	cFlush(self);
+	if (_ failed) OAbort("stream write error?");
+	return(container);
+	}
+
+Char CSource_funName(char *file) {
+	char *str=(file ? file : "new");
+	for(char *cp=str;*cp;++cp) if (*cp=='/' && cp[1]) str=cp+1;
+	int len=0; while(str[len] && str[len]!='.' && len<100) ++len;
+	Char name=Char_F("%s%.*s_plist",(cc_is09(*str) ? "_" : ""),len,str);
+	for(char *cp=name;*cp;++cp) if (!cc_isAlpha(*cp) && !cc_is09(*cp)) *cp='_';
+	return(name);
+	}
+
+Obj CSource_save(char *file,Obj cntr,char *name,uhuge flags) {
+	cleanO FileMem fff=FileMem_Open(0); if (!fff) return(0);
+	if (!CSource_toStream(fff,cntr,name,flags|PLIST_ObjectStream)) return(0);
+	cleanO Data data=FileMem_ToData(fff); if (!data) return(0);
+	FILE *os=fopen(file,"wb"); if (!os) OAbort("can't write file.");
+		huge size=sizeO(data);
+		huge nout=file_write(os,data,size);
+		if (fclose(os)) OAbort("fclose Error?");
+		if (nout!=size) OAbort("WRITE error %d vs %d?",(int)nout,(int)size);
+	return(cntr);
+	}
+
+	#define PLIST_NEWFMTS ( PLIST_Yaml | PLIST_Toml | PLIST_NextStep | PLIST_CSource )
+
+	typedef struct TEXT_ {
+		char *a,*end;
+		bool hash;
+		bool slash;
+		} *TEXT;
+	#undef  Self
+	#define Self TEXT
+
+	static inline int peek(Self self,int j) { return(_ end-_ a>j ? (_ a[j]&0xFF) : EOF); }
+
+	static inline bool isBlank3(int cc) { return(cc==32 || cc=='\t' || cc=='\r'); }
+	static inline bool isSpace(int cc) { return(isBlank3(cc) || cc=='\n' || cc==EOF); }
+
+	static bool starts(Self self,char *str) {
+		int len=cs_length(str);
+		return(_ end-_ a>=len && 0==cs_blockCmp(_ a,str,len));
+		}
+
+	static void skipBlanks(Self self) { while(isBlank3(peek(self,0))) ++_ a; }
+	static void skipLine(Self self)   { while(_ a<_ end && *_ a!='\n') ++_ a; }
+
+	static void skipAll(Self self) {
+		while(_ a<_ end) {
+			int cc=peek(self,0);
+			if (isSpace(cc)) { ++_ a; continue; }
+			if (cc=='#') { _ hash=1; skipLine(self); continue; }
+			if (starts(self,"//")) { _ slash=1; skipLine(self); continue; }
+			if (!starts(self,"/*")) return;
+			_ slash=1;
+			for(_ a+=2;_ a<_ end && !starts(self,"*/");) ++_ a;
+			_ a=(_ end-_ a>2 ? _ a+2 : _ end);
+			}
+		}
+
+	static void skipQuoted(Self self) {
+		int quote=(*_ a++);
+		while(_ a<_ end) {
+			int cc=(*_ a++);
+			if (cc==quote) return;
+			if (cc=='\\' && quote=='\"' && _ a<_ end) ++_ a;
+			}
+		}
+
+	static void skipWord(Self self) {
+		int cc=peek(self,0);
+		if (cc=='\"' || cc=='\'') { skipQuoted(self); return; }
+		while(!isSpace(cc=peek(self,0)) && !cc_inString(cc,"=:;,{}[]()\"\'")) ++_ a;
+		}
+
+	static bool isNextData(struct TEXT_ text) {
+		Self self=&text; ++_ a;
+		int cc=peek(self,0); if (cc=='*' || cc=='[') return(1);
+		while(_ a<_ end) {
+			cc=cc_toLow(peek(self,0));
+			if (!(isSpace(cc) || cc_is09(cc) || (cc>='a' && cc<='f'))) break;
+			++_ a;
+			}
+		return(peek(self,0)=='>');
+		}
+
+	static bool isNextDict(struct TEXT_ text) {
+		Self self=&text; ++_ a;
+		skipAll(self); skipWord(self); skipAll(self);
+		return(peek(self,0)=='=' || peek(self,0)==';');
+		}
+
+	static int divider(Self self) {
+		while(_ a<_ end && *_ a!='\n') {
+			int cc=peek(self,0);
+			if (cc=='\"' || cc=='\'') { skipQuoted(self); continue; }
+			if (cc=='=') return(cc);
+			if (cc==':' && isSpace(peek(self,1))) return(cc);
+			if (isBlank3(cc) && (peek(self,1)=='#' || (peek(self,1)=='/' && (peek(self,2)=='/' ||
+				peek(self,2)=='*')))) return(0);
+			++_ a;
+			}
+		return(0);
+		}
+
+	static bool isJsonWord(char *str,int len) {
+		return((len==4 && (0==cs_blockCmp(str,"true",4) || 0==cs_blockCmp(str,"null",4))) ||
+			(len==5 && 0==cs_blockCmp(str,"false",5)));
+		}
+
+	static int skipTable(Self self) {
+		int deep=1,kind=1;
+		++_ a; if (peek(self,0)=='[') { ++deep; ++_ a; }
+		while(1) {
+			skipBlanks(self);
+			char *str=_ a; skipWord(self); int len=_ a-str; if (!len) return(0);
+			if (*str!='\"' && *str!='\'') {
+				for(int j=0;j<len;++j) if (!(cc_isAlpha(str[j]) || cc_is09(str[j]) ||
+					cc_inString(str[j],"_-."))) return(0);
+				if (cc_isAlpha(*str) && !isJsonWord(str,len)) kind=2;
+				}
+			skipBlanks(self);
+			if (peek(self,0)==']') break;
+			if (peek(self,0)=='.') { ++_ a; kind=2; }
+			ei (str[len-1]!='.') return(0);
+			}
+		while(deep--) { if (peek(self,0)!=']') return(0); ++_ a; }
+		skipBlanks(self);
+		int cc=peek(self,0);
+		return(cc==EOF || cc=='\n' || cc=='#' ? kind : 0);
+		}
+
+	static bool isTomlTable(struct TEXT_ text) {
+		Self self=&text; int kind=skipTable(self); if (!kind) return(0);
+		skipAll(self);
+		if (_ hash) return(1);
+		while(peek(self,0)=='[') {
+			if (kind==2) return(1);
+			kind=skipTable(self); if (!kind) return(0);
+			skipAll(self);
+			}
+		return(divider(self)=='=');
+		}
+
+	static bool isNextValue(struct TEXT_ text) {
+		Self self=&text; int level=0;
+		if (_ hash)  return(0);
+		if (_ slash) return(1);
+		++_ a; skipBlanks(self);
+		if (peek(self,0)=='\n' || peek(self,0)=='<') return(1);
+		if (starts(self,"\"\"\"") || starts(self,"\'\'\'")) return(0);
+		while(_ a<_ end) {
+			int cc=peek(self,0);
+			if (cc=='\"' || cc=='\'') { skipQuoted(self); continue; }
+			if (cc==';' || cc=='(' || starts(self,"/*")) return(1);
+			if (cc=='#' || cc==',' || cc=='}' || cc=='[' || (cc=='\n' && !level)) return(0);
+			if (cc=='{') ++level;
+			++_ a;
+			}
+		return(0);
+		}
+
+uhuge CodaAny_Detect(int count,pointer block) {
+	if (!block || count<=0) return(PLIST_Json);
+	Self self=alocS(sizeat(Self));
+		_ a=block;
+		_ end=_ a+count;
+	if (count>8 && starts(self,"bplist0")) return(PLIST_Binary);
+	if (starts(self,BOMx3)) _ a+=3;
+	if (starts(self,"// !$*UTF8*$!")) return(PLIST_NextStep);
+
+	skipAll(self);
+	struct TEXT_ json=(*self);
+	for(int len;(len=json5Space((uchar *)json.a,json.end-json.a));skipAll(&json)) json.a+=len;
+	if (json.a!=_ a && !json.hash) {
+		if (peek(&json,0)=='[') return(PLIST_Json);
+		if (peek(&json,0)=='{') return(isNextDict(json) ? PLIST_NextStep : PLIST_Json);
+		}
+
+	uhuge unsure=(_ hash ? PLIST_Yaml : PLIST_Json);
+	int cc=peek(self,0),c2=peek(self,1);
+	if (cc==EOF) return(_ hash ? PLIST_Toml : PLIST_Json);
+	if (cc=='<') {
+		if (c2=='<') return(PLIST_Yaml);
+		return(isNextData(*self) ? PLIST_NextStep : PLIST_Apple);
+		}
+	if (cc=='(') return(PLIST_NextStep);
+	if (cc=='{') return(isNextDict(*self)  ? PLIST_NextStep : unsure);
+	if (cc=='[') return(isTomlTable(*self) ? PLIST_Toml     : unsure);
+	if (cc_inString(cc,"%&*!|>")) return(PLIST_Yaml);
+
+	struct TEXT_ word=(*self);
+	skipWord(&word); skipBlanks(&word);
+	bool equal=(peek(&word,0)=='=');
+	if ((cc=='-' || cc=='?') && isSpace(c2) && !equal) return(PLIST_Yaml);
+	if (starts(self,"---") && isSpace(peek(self,3)) && !equal) return(PLIST_Yaml);
+
+	skipAll(&word);
+	if (peek(&word,0)==';') return(PLIST_NextStep);
+	if (peek(&word,0)=='=' && word.slash) return(PLIST_NextStep);
+
+	int div=divider(self);
+	if (div==':') return(PLIST_Yaml);
+	if (div=='=') return(isNextValue(*self) ? PLIST_NextStep : PLIST_Toml);
+	return(unsure);
+	}
+
+Obj CodaAny_FromBlock(int count,pointer block,uhuge flags) {
+	if (!block || count<0) OAbort("Null data!");
+	if (flags&~(PLIST_KNOWN|PLIST_NEWFMTS)) OAbort("bad flags 0x%llx.",flags);
+	if (PList_formats(flags)==PLIST_CSource) OAbort("C source can only be saved, not loaded.");
+	flags&=~PLIST_CSource;
+	uhuge formats=PList_formats(flags),found=formats;
+
+	if (!(PList_oneFormat(flags) && (formats&PLIST_NEWFMTS))) {
+		found=CodaAny_Detect(count,block);
+		if (found==PLIST_Json && formats && !(formats&PLIST_Json)) {
+			if (formats&PLIST_Toml) found=PLIST_Toml;
+			if (formats&PLIST_Yaml) found=PLIST_Yaml;
+			}
+		uhuge same=(found==PLIST_Apple ? PLIST_Apple|PLIST_Coda_C : found);
+		if (formats && !(formats&same)) {
+			char *name=(found==PLIST_Yaml ? "YAML" : found==PLIST_Toml ? "TOML" :
+				found==PLIST_NextStep ? "NeXTSTEP" :
+				found==PLIST_Binary ? "binary" : found==PLIST_Apple ? "XML" : 0);
+			if (!name) OAbort("Unknown file type and JSON was not allowed.");
+			OAbort("%s file, but %s was not allowed.",name,name);
+			}
+		}
+
+	Obj (*fromBlock)(int count,pointer block,uhuge flags)=0;
+	if (found==PLIST_Yaml)     fromBlock=Yaml_FromBlock;
+	if (found==PLIST_Toml)     fromBlock=Toml_FromBlock;
+	if (found==PLIST_NextStep) fromBlock=NextStep_FromBlock;
+	if (!fromBlock) return CodaP_FromBlock(count,block,flags&~PLIST_NEWFMTS);
+
+	Obj obj=fromBlock(count,block,flags&~PLIST_FORMATS);
+	if (obj) PList_set_lastLoadType(found);
+	return(obj);
+	}
+
+Obj CodaAny_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,CodaAny_FromBlock); }
+
+Obj CodaAny_toStream(Obj stream,Obj container,uhuge flags) {
+	if (flags&PLIST_Yaml)     return Yaml_toStream(stream,container,flags&~PLIST_Yaml);
+	if (flags&PLIST_Toml)     return Toml_toStream(stream,container,flags&~PLIST_Toml);
+	if (flags&PLIST_NextStep) return NextStep_toStream(stream,container,flags&~PLIST_NextStep);
+	if (flags&PLIST_CSource) {
+		cleanO Char name=CSource_funName(0);
+		return CSource_toStream(stream,container,name,flags&~PLIST_CSource);
+		}
+	return CodaP_toStream(stream,container,flags);
+	}
+
+Obj CodaAny_save(char *file,Obj cntr,uhuge flags) {
+	if (flags&PLIST_CSource) {
+		cleanO Char name=CSource_funName(file);
+		return CSource_save(file,cntr,name,flags&~PLIST_CSource);
+		}
+	return CodaP_saver(file,cntr,flags,CodaAny_toStream);
+	}
+
+	#include <math.h>
+	#include <time.h>
+
+	#define NEXT_MAX_NODES (1<<20)
+	#define NEXT_MAX_LEVEL 100
+
+static inline bool isPlain(int cc) {
+	return(cc_isAlpha(cc) || cc_is09(cc) || (cc && cc_inString(cc,"_$/:.-")));
+	}
+
+static bool isBareStr(char *str) {
+	if (!*str || strstr(str,"//") || strstr(str,"___")) return(0);
+	for(;*str;++str) if (!(cc_isAlpha(*str) || cc_is09(*str) || cc_inString(*str,"_$/."))) return(0);
+	return(1);
+	}
+
+static void realText(char *out,int size,double rval) {
+	char buf[64]; int k=0;
+	for(int j=15;j<=17;++j) {
+		coda_snprintf(buf,sizeof(buf),"%.*g",j,rval);
+		if (coda_strtod(buf,0)==rval) break;
+		}
+	bool dot=cc_inString('.',buf);
+	for(char *cp=buf;*cp && k<size-3;++cp) {
+		if (*cp=='e' && !dot) { out[k++]='.'; out[k++]='0'; dot=1; }
+		if (*cp!='+') out[k++]=*cp;
+		}
+	if (!dot) { out[k++]='.'; out[k++]='0'; }
+	out[k]=0;
+	}
+
+	#define BLEN 4096
+	typedef struct NEXTOUT_ {
+		int  iLevel,used;
+		bool failed;
+		huge nodes;
+		uhuge flags;
+		oPrintf oprintf;
+		Obj stream;
+		char b[BLEN+16];
+		} *NEXTOUT;
+	#undef  Self
+	#define Self NEXTOUT
+
+	static void nFlush(Self self) {
+		_ b[_ used]=0;
+		if (_ used && _ oprintf(_ stream,"%s",_ b)<0) _ failed=1;
+		_ used=0;
+		}
+
+	static void nPutc(Self self,int cc) {
+		if (_ used>=BLEN) nFlush(self);
+		_ b[_ used++]=cc;
+		}
+
+	static void nPuts(Self self,const char *str) { while(*str) nPutc(self,*str++); }
+
+	static void nIndent(Self self,int level) { nPutc(self,'\n'); while(level-->0) nPutc(self,'\t'); }
+
+	static int nEscape(const char *string,int *code) {
+		const uchar *str=(const uchar *)string;
+		int cc=(*str);
+		if (cc<0x20 || cc==0x7F)       { *code=cc; return(1); }
+		if (cc==0xC2 && str[1]<0xA0)   { *code=str[1]; return(2); }
+		if (cc==0xE2 && str[1]==0x80 && (str[2]==0xA8 || str[2]==0xA9)) { *code=0x2000|(str[2]&0x3F);
+			return(3); }
+		if (cc==0xEF && str[1]==0xBB && str[2]==0xBF) { *code=0xFEFF; return(3); }
+		if (cc==0xEF && str[1]==0xBF && str[2]>=0xBE) { *code=0xFFC0|(str[2]&0x3F); return(3); }
+		return(0);
+		}
+
+	static pointer nString(Self self,char *str) {
+		if (uc_faults(str)) OAbort("Non-UTF8 string(%.200s)",str);
+		if (isBareStr(str)) { nPuts(self,str); return(self); }
+
+		nPutc(self,'\"');
+		while(*str) {
+			int cc=(*str),code=0,len=nEscape(str,&code);
+			if (!len) {
+				if (cc=='\\' || cc=='\"') nPutc(self,'\\');
+				nPutc(self,cc); ++str; continue;
+				}
+			char temp[16];
+			if (code=='\n')  cs_copy(temp,"\\n");
+			ei (code=='\t')  cs_copy(temp,"\\t");
+			ei (code=='\r')  cs_copy(temp,"\\r");
+			else             snprintf(temp,sizeof(temp),"\\U%04x",code);
+			nPuts(self,temp); str+=len;
+			}
+		nPutc(self,'\"');
+		return(self);
+		}
+
+	static void nData(Self self,Data data) {
+		int nel=Data_count(data); uchar *bytes=(uchar *)data;
+		static char hex[]="0123456789abcdef";
+		nPutc(self,'<');
+		for(int j=0;j<nel;++j) {
+			if (j && j%4==0) nPutc(self,32);
+			nPutc(self,hex[bytes[j]>>4]); nPutc(self,hex[bytes[j]&15]);
+			}
+		nPutc(self,'>');
+		}
+
+	static pointer nLeaf(Self self,Obj obj) {
+		if (isa_JsonNull(obj)) {
+			if (hasFlag(PLIST_Strict)) OAbort("Strict: <null> is not supported in a NeXTSTEP plist.");
+			nPuts(self,"{ CF$Null = YES; }");
+			}
+		ei (isa_(obj,HugeUID)) {
+			if (hasFlag(PLIST_Strict)) OAbort("Strict: <uid> is not supported in a NeXTSTEP plist.");
+			char buf[64]; snprintf(buf,sizeof(buf),"{ CF$UID = %lld; }",*(HugeUID)obj);
+			nPuts(self,buf);
+			}
+		ei (isa_(obj,DateString)) {
+			if (!DateString_toGmtime(obj)) return(0);
+			return nString(self,obj);
+			}
+		ei (isa_(obj,Char)) return nString(self,obj);
+		ei (isa_(obj,Data)) nData(self,obj);
+		ei (isa_(obj,Bool)) nPuts(self,(*(Bool)obj ? "YES" : "NO"));
+		ei (isa_(obj,Real)) {
+			if (!isfinite(*(Real)obj)) OAbort("Non finite Real Value?");
+			char buf[80]; realText(buf,sizeof(buf),*(Real)obj);
+			return nString(self,buf);
+			}
+		ei (isa_(obj,Huge)) {
+			cleanO Char aa=Huge2_ToString(obj); if (!aa) return(0);
+			return nString(self,aa);
+			}
+		else OAbort("class[%s] is not a supported NeXTSTEP leaf type.",kindO(obj));
+		return(self);
+		}
+
+	static pointer nItem(Self self,Obj obj,int indent) {
+		if (++_ iLevel>NEXT_MAX_LEVEL) OAbort("too many levels(%d). Circular?",_ iLevel);
+		if (++_ nodes>NEXT_MAX_NODES)
+			OAbort("more than %d nodes; shared containers expanding?",(int)NEXT_MAX_NODES);
+		if (_ failed) OAbort("stream write error?");
+
+		if (isa_(obj,Dictionary)) {
+			int nel=Dictionary_count((Dictionary)obj);
+			cleanC Pointer vector=Dictionary_AllKeysC(obj);
+			if (!hasFlag(PLIST_UnsortedDict)) pointer_sort2(vector,nel,strcmp);
+			nPutc(self,'{');
+			for(int j=0;j<nel;++j) {
+				char *key=vector[j];
+				nIndent(self,indent+1);
+				if (!nString(self,key)) return(0);
+				nPuts(self," = ");
+				if (!nItem(self,Dictionary_keywordFromWord(key)->item,indent+1)) return(0);
+				nPutc(self,';');
+				}
+			nIndent(self,indent);
+			nPutc(self,'}');
+			}
+		ei (isa_(obj,Array)) {
+			if (Array_isaSet(obj) && hasFlag(PLIST_Strict))
+				OAbort("Strict: <Set> not allowed in a NeXTSTEP plist as an array.");
+			int nel=Array_get_count(obj);
+			nPutc(self,'(');
+			for(int j=0;j<nel;++j) {
+				nIndent(self,indent+1);
+				if (!nItem(self,Array_subInt(obj,j),indent+1)) return(0);
+				nPutc(self,',');
+				}
+			nIndent(self,indent);
+			nPutc(self,')');
+			}
+		else { if (!nLeaf(self,obj)) return(0); }
+		--_ iLevel;
+		return(self);
+		}
+
+Obj NextStep_toStream(Obj stream,Obj container,uhuge flags) {
+	if (!stream)    OAbort("Void stream?");
+	if (!container) OAbort("Void container?");
+
+	if (PList_knownFmtBad(flags,PLIST_NextStep)) OAbort("bad flags 0x%llx for a NeXTSTEP plist.",flags);
+
+	oPrintf oprintf=(pointer)fprintf;
+	if (hasFlag2(PLIST_ObjectStream)) {
+		oprintf=OResponds(stream,oPrintf);
+		if (!oprintf) OAbort("stream does not respond to: %s",sig_oPrintf);
+		}
+	Self self=alocS(sizeat(Self));
+		_ flags=flags;
+		_ oprintf=oprintf;
+		_ stream=stream;
+
+	nPuts(self,"// !$*UTF8*$!\n");
+	if (!nItem(self,container,0)) return(0);
+	nPutc(self,'\n');
+	nFlush(self);
+	if (_ failed) OAbort("stream write error?");
+	return(container);
+	}
+
+	#undef BLEN
+
+Obj NextStep_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cntr,flags,NextStep_toStream); }
+
+	typedef struct NEXTIN_ {
+		char *a;
+		char *b;
+		size_t used,room;
+		int  pos,lno,iLevel;
+		huge nodes;
+		uhuge flags;
+		} *NEXTIN;
+	#undef  Self
+	#define Self NEXTIN
+
+	static pointer nextAbort(Self self,Char msg) {
+		Error_F("NeXTSTEP line %d: %s",_ lno+1,msg);
+		freeO(msg);
+		return(0);
+		}
+
+	#undef  abortP
+	#define abortP(...) return(nextAbort(self,Char_F(__VA_ARGS__)))
+
+	static Obj nCheck(Self self,Obj obj) {
+		if (!obj) abortP("%s",(OError() ? OError() : "bad value"));
+		return(obj);
+		}
+
+	static int nSkip(Self self) {
+		while(1) {
+			int cc=_ a[_ pos],c2=(cc ? _ a[_ pos+1] : 0);
+			if (cc=='\n') ++_ lno;
+			if (cc==32 || (cc>=9 && cc<=13)) { ++_ pos; continue; }
+			if (cc=='/' && c2=='/') { while(_ a[_ pos] && _ a[_ pos]!='\n') ++_ pos; continue; }
+			if (cc=='/' && c2=='*') {
+				for(_ pos+=2;!(_ a[_ pos]=='*' && _ a[_ pos+1]=='/');++_ pos) {
+					if (!_ a[_ pos]) { nextAbort(self,Char_F("no end of the comment")); return(-1); }
+					if (_ a[_ pos]=='\n') ++_ lno;
+					}
+				_ pos+=2; continue;
+				}
+			return(cc&0xFF);
+			}
+		}
+
+	static unsigned short nextLatin[128]={
+		0xA0,0xC0,0xC1,0xC2,0xC3,0xC4,0xC5,0xC7,0xC8,0xC9,0xCA,0xCB,0xCC,0xCD,0xCE,0xCF,
+		0xD0,0xD1,0xD2,0xD3,0xD4,0xD5,0xD6,0xD9,0xDA,0xDB,0xDC,0xDD,0xDE,0xB5,0xD7,0xF7,
+		0xA9,0xA1,0xA2,0xA3,0x2044,0xA5,0x192,0xA7,0xA4,0x2019,0x201C,0xAB,0x2039,0x203A,0xFB01,0xFB02,
+		0xAE,0x2013,0x2020,0x2021,0xB7,0xA6,0xB6,0x2022,0x201A,0x201E,0x201D,0xBB,0x2026,0x2030,0xAC,0xBF,
+		0xB9,0x2CB,0xB4,0x2C6,0x2DC,0xAF,0x2D8,0x2D9,0xA8,0xB2,0x2DA,0xB8,0xB3,0x2DD,0x2DB,0x2C7,
+		0x2014,0xB1,0xBC,0xBD,0xBE,0xE0,0xE1,0xE2,0xE3,0xE4,0xE5,0xE7,0xE8,0xE9,0xEA,0xEB,
+		0xEC,0xC6,0xED,0xAA,0xEE,0xEF,0xF0,0xF1,0x141,0xD8,0x152,0xBA,0xF2,0xF3,0xF4,0xF5,
+		0xF6,0xE6,0xF9,0xFA,0xFB,0x131,0xFC,0xFD,0x142,0xF8,0x153,0xDF,0xFE,0xFF,0xFFFD,0xFFFD };
+
+	static void nPut(Self self,int cc) { if (_ used+1<_ room) _ b[_ used++]=cc; }
+
+	static int nHex4(Self self) {
+		int code=0,j;
+		for(j=0;j<4;++j) {
+			int cc=cc_toLow(_ a[_ pos]);
+			if (!(cc_is09(cc) || (cc>='a' && cc<='f'))) break;
+			code=code*16+(cc_is09(cc) ? cc-'0' : cc-'a'+10); ++_ pos;
+			}
+		return(j ? code : -1);
+		}
+
+	static pointer nEscaped(Self self) {
+		static char from[]="abfnrtv";
+		static int  into[]={7,8,12,10,13,9,11};
+		int cc=_ a[++_ pos],code; if (!cc) abortP("no closing quote");
+		if (cc>='0' && cc<='7') {
+			code=0;
+			for(int j=0;j<3 && _ a[_ pos]>='0' && _ a[_ pos]<='7';++j) code=code*8+_ a[_ pos++]-'0';
+			code&=0xFF; if (code>=0x80) code=nextLatin[code-0x80];
+			}
+		ei (cc=='U' || cc=='u') {
+			++_ pos; code=nHex4(self); if (code<0) abortP("bad \\%c escape in a string",cc);
+			if ((code&~0x3FF)==0xD800 && _ a[_ pos]=='\\' && cc_toLow(_ a[_ pos+1])=='u') {
+				int back=_ pos; _ pos+=2;
+				int low=nHex4(self);
+				if ((low&~0x3FF)==0xDC00) code=((code&0x3FF)<<10 | (low&0x3FF))+0x10000;
+				  else _ pos=back;
+				}
+			if (code>=0xD800 && code<=0xDFFF) {
+				if (hasFlag(PLIST_Strict)) abortP("unpaired surrogate \\U%04x in a string",code);
+				code=0xFFFD;
+				}
+			}
+		else {
+			int ix=cc_pos(cc,from); ++_ pos;
+			if (ix==EOF) {
+				if (cc=='\n') ++_ lno;
+				nPut(self,cc); return(self);
+				}
+			code=into[ix];
+			}
+		if (!code) abortP("escaped NUL in a string: a C string cannot hold it.");
+		char temp[8]; char *end=uc_encode(temp,code,0);
+		for(char *cp=temp;cp<end;++cp) nPut(self,*cp);
+		return(self);
+		}
+
+	static pointer nLoadString(Self self) {
+		int quote=_ a[_ pos];
+		_ used=0;
+		if (quote!='\"' && quote!='\'') {
+			while(isPlain(_ a[_ pos])) nPut(self,_ a[_ pos++]);
+			if (!_ used) abortP("unexpected character '%.4s'",_ a+_ pos);
+			}
+		else {
+			++_ pos;
+			while(1) {
+				int cc=_ a[_ pos]; if (!cc) abortP("no closing quote");
+				if (cc==quote) break;
+				if (cc=='\\') { if (!nEscaped(self)) return(0); continue; }
+				if (cc=='\n') ++_ lno;
+				nPut(self,cc); ++_ pos;
+				}
+			++_ pos;
+			}
+		_ b[_ used]=0;
+		if ((huge)_ used+8>Memory_alocO_max())
+			abortP("string of %lld bytes is too large, the limit is %lld.",(huge)_ used,Memory_alocO_max()-8);
+		return(self);
+		}
+
+	static Obj nDate(Self self,char *text) {
+		static char form[]="0000-00-00 00:00:00 +0000";
+		int v[8]={0},n=0;
+		for(int j=0;j<(int)sizeof(form);++j) {
+			if (form[j]=='0' ? !cc_is09(text[j]) : (text[j]!=form[j] && !(form[j]=='+' && text[j]=='-')))
+				abortP("bad date '%.40s'",text);
+			}
+		static int from[]={0,5,8,11,14,17,21,23},size[]={4,2,2,2,2,2,2,2};
+		for(n=0;n<8;++n) for(int j=0;j<size[n];++j) v[n]=v[n]*10+text[from[n]+j]-'0';
+		if (v[6]>23 || v[7]>59) abortP("bad time zone in '%.40s'",text);
+
+		struct_tm when; cs_blockZero(&when,sizeof(when));
+		when.tm_year=v[0]-1900; when.tm_mon=v[1]-1; when.tm_mday=v[2]; when.tm_hour=v[3];
+			when.tm_min=v[4]; when.tm_sec=v[5];
+		if (!Gmtime_check(&when)) return nCheck(self,0);
+		int mins=v[3]*60+v[4]+(v[6]*60+v[7])*(text[20]=='-' ? 1 : -1);
+		if (mins<0) {
+			mins+=24*60;
+			if (--when.tm_mday<1) {
+				if (--when.tm_mon<0) { when.tm_mon=11; --when.tm_year; }
+				for(when.tm_mday=31;!Gmtime_check(&when);--when.tm_mday) ;
+				OErrorSet(0);
+				}
+			}
+		ei (mins>=24*60) {
+			mins-=24*60; ++when.tm_mday;
+			if (!Gmtime_check(&when)) {
+				OErrorSet(0); when.tm_mday=1;
+				if (++when.tm_mon>11) { when.tm_mon=0; ++when.tm_year; }
+				}
+			}
+		when.tm_hour=mins/60; when.tm_min=mins%60;
+		if (when.tm_year<-1900 || when.tm_year>9999-1900) abortP("'%.40s' is out of range in UTC",text);
+		return DateString_FromGmtime(&when);
+		}
+
+	static Obj nLoadData(Self self) {
+		int kind=_ a[++_ pos]; _ used=0;
+		if (kind=='*' || kind=='[') {
+			if (hasFlag(PLIST_Strict)) abortP("Strict: <%c is a GNUstep extension",kind);
+			++_ pos;
+			while(_ a[_ pos] && _ a[_ pos]!='>') { if (_ a[_ pos]=='\n') ++_ lno; nPut(self,_ a[_ pos++]); }
+			if (!_ a[_ pos]) abortP("no closing >");
+			++_ pos; _ b[_ used]=0;
+			if (kind=='[') {
+				if (!_ used || _ b[_ used-1]!=']') abortP("expected ]> after the data");
+				_ b[_ used-1]=0;
+				return nCheck(self,Data_FromString(0,_ b));
+				}
+			char *str=_ b+(_ used>0); int len=(int)strnlen(str,1001);
+			if (len>=2 && (*str=='\"' || *str=='\'') && str[len-1]==*str) { str[len-1]=0; ++str; len-=2; }
+			if (len>1000) abortP("a value is more than 1000 characters long");
+			if (_ b[0]=='I') return nCheck(self,Huge2_FromString(str));
+			if (_ b[0]=='R') {
+				Real real=nCheck(self,Real_FromString(0,str)); if (!real) return(0);
+				if (!isfinite(*real)) { freeO(real); abortP("Non finite Real Value?"); }
+				return(real);
+				}
+			if (_ b[0]=='B' && (cs_exact(str,"Y") || cs_exact(str,"N"))) return Bool_Value(*str=='Y');
+			if (_ b[0]=='D') return nDate(self,str);
+			abortP("unknown value <*%.40s>",_ b);
+			}
+		int high=-1;
+		for(;_ a[_ pos]!='>';++_ pos) {
+			int cc=cc_toLow(_ a[_ pos]); if (!cc) abortP("no closing >");
+			if (high<0 && (cc==32 || (cc>=9 && cc<=13))) { if (cc=='\n') ++_ lno; continue; }
+			if (!(cc_is09(cc) || (cc>='a' && cc<='f'))) abortP("bad character in <data>");
+			int digit=(cc_is09(cc) ? cc-'0' : cc-'a'+10);
+			if (high<0) high=digit; else { nPut(self,high<<4|digit); high=-1; }
+			}
+		if (high>=0) abortP("odd number of hex digits in <data>");
+		++_ pos;
+		if ((huge)_ used>Memory_alocO_max()) abortP("data of %lld bytes is too large",(huge)_ used);
+		return Data_NewBlock(0,(int)_ used,_ b);
+		}
+
+	static Obj nLoadItem(Self self) ;
+
+	static Obj nLoadArray(Self self) {
+		cleanO Array array=newO(Array);
+		++_ pos;
+		while(1) {
+			int cc=nSkip(self); if (cc<0) return(0);
+			if (cc==')') break;
+			Obj obj=nLoadItem(self); if (!obj) return(0);
+			if (isa_JsonNull(obj)) { Array_add(array,0); freeO(obj); }
+			  else Array_take(array,obj);
+			cc=nSkip(self); if (cc<0) return(0);
+			if (cc==')') break;
+			if (cc!=',') abortP("expected ',' or ')'");
+			++_ pos;
+			}
+		++_ pos;
+		return keepO(array);
+		}
+
+	static Obj nLoadDict(Self self,int ender) {
+		cleanO Dictionary dict=newO(Dictionary);
+		while(1) {
+			int cc=nSkip(self); if (cc<0) return(0);
+			if (cc==ender) break;
+			if (!cc) abortP("no closing }");
+			if (!nLoadString(self)) return(0);
+			cleanO Char key=Char_Value(_ b);
+			if (hasFlag(PLIST_Strict) && Dict_sub(dict,key)) abortP("Strict: duplicate key '%.40s'",key);
+
+			cc=nSkip(self); if (cc<0) return(0);
+			if (cc==';') {
+				if (++_ nodes>NEXT_MAX_NODES) abortP("more than %d nodes",(int)NEXT_MAX_NODES);
+				Dict_set(dict,key,key);
+				}
+			ei (cc=='=') {
+				++_ pos;
+				Obj obj=nLoadItem(self); if (!obj) return(0);
+				Dict_take(dict,key,obj);
+				cc=nSkip(self); if (cc<0) return(0);
+				if (cc==ender && !hasFlag(PLIST_Strict)) break;
+				}
+			else abortP("expected '=' after the key '%.40s'",key);
+			if (cc!=';') abortP("expected ';' after the value of '%.40s'",key);
+			++_ pos;
+			}
+		if (ender) ++_ pos;
+		if (Dictionary_count(dict)==1 && !hasFlag(PLIST_Strict)) {
+			Keyword key=Dictionary_scan(dict);
+			if (cs_exact("CF$UID", key->word) && isa_(key->item,Char)) {
+				char *str=(char *)key->item; huge uid=0; int j;
+				for(j=0;cc_is09(str[j]) && uid<=(INT64_MAX-(str[j]-'0'))/10;++j) uid=uid*10+(str[j]-'0');
+				if (j && !str[j]) return HugeUID_Value(uid);
+				}
+			if (cs_exact("CF$Null",key->word) && isa_(key->item,Char) && cs_exact("YES",(char *)key->item))
+				return JsonNull_Value();
+			if (cs_exact("CF$Date",key->word) && isa_(key->item,Char))
+				return nCheck(self,DateString_FromString(0,key->item));
+			if (cs_exact("CF$Data",key->word) && isa_(key->item,Char))
+				return nCheck(self,Data_FromString(0,key->item));
+			}
+		return keepO(dict);
+		}
+
+	static Obj nLoadItem(Self self) {
+		if (++_ iLevel>NEXT_MAX_LEVEL) abortP("too many levels(%d)",_ iLevel);
+		if (++_ nodes>NEXT_MAX_NODES)  abortP("more than %d nodes",(int)NEXT_MAX_NODES);
+		int cc=nSkip(self); if (cc<0) return(0);
+		if (!cc) abortP("a value is missing at the end");
+		Obj obj=0;
+		if (cc=='{')  { ++_ pos; obj=nLoadDict(self,'}'); }
+		ei (cc=='(')  obj=nLoadArray(self);
+		ei (cc=='<')  obj=nLoadData(self);
+		else {
+			if (!nLoadString(self)) return(0);
+			obj=Char_Value(_ b);
+			}
+		--_ iLevel;
+		return(obj);
+		}
+
+	static bool nIsStrings(Self self) {
+		struct NEXTIN_ save=(*self); bool yes=0;
+		if (nLoadString(self)) { int cc=nSkip(self); yes=(cc=='=' || cc==';'); }
+		*self=save; OErrorSet(0);
+		return(yes);
+		}
+
+Obj NextStep_FromBlock(int count,pointer block,uhuge flags) {
+	if (!block || count<0) OAbort("Null data!");
+	if ((flags&~PLIST_KNOWN) || (PList_formats(flags) && !(flags&PLIST_NextStep)))
+		OAbort("bad flags 0x%llx for a NeXTSTEP plist.",flags);
+
+	char *text=block;
+	if (count>=3 && 0==cs_blockCmp(text,BOMx3,3)) { text+=3; count-=3; }
+	while(count>0 && !text[count-1]) --count;
+
+	cleanC Char copy=allocC((size_t)count+1);
+	int nel=0;
+	for(int j=0;j<count;++j) {
+		int cc=(uchar)text[j];
+		if (cc=='\r') { if (j+1<count && text[j+1]=='\n') continue; cc='\n'; }
+		if (!cc) OAbort("NUL byte inside the NeXTSTEP text (offset %d).",j);
+		copy[nel++]=cc;
+		}
+	if (uc_faults(copy))     OAbort("Non-UTF8 NeXTSTEP text.");
+
+	Self self=alocS(sizeat(Self));
+		_ flags=flags;
+		_ a=copy;
+		_ room=2*(size_t)nel+16;
+	cleanC Char string=allocC(_ room); _ b=string;
+
+	int cc=nSkip(self); if (cc<0) return(0);
+	if (!cc) abortP("empty text");
+	bool strings=(cc!='{' && cc!='(' && cc!='<' && nIsStrings(self));
+	cleanO Obj obj=(strings ? nLoadDict(self,0) : nLoadItem(self)); if (!obj) return(0);
+
+	if (hasFlag(PLIST_NoTrailing)) {
+		cc=nSkip(self); if (cc<0) return(0);
+		if (cc) abortP("characters after the value");
+		}
+	PList_set_lastLoadType(PLIST_NextStep);
+	return keepO(obj);
+	}
+
+Obj NextStep_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,NextStep_FromBlock); }
+
+	#include <math.h>
+	#include <errno.h>
+	#include <time.h>
+
+	#define TOML_MAX_NODES (1<<20)
+	#define TOML_MAX_LEVEL 100
+
+static inline bool isBare(int cc) { return(cc_isAlpha(cc) || cc_is09(cc) || cc=='_' || cc=='-'); }
+
+static bool fits64(Huge self) {
+	return(Huge_count(self)<2 || (self[1]==0 && self[0]>=0) || (self[1]==-1 && self[0]<0));
+	}
+
+	#define BLEN 4096
+	typedef struct TOMLOUT_ {
+		int  iLevel,used;
+		bool failed,any;
+		huge nodes;
+		uhuge flags;
+		oPrintf oprintf;
+		Obj stream;
+		char b[BLEN+16];
+		} *TOMLOUT;
+	#undef  Self
+	#define Self TOMLOUT
+
+	typedef struct TOMLPATH_ { struct TOMLPATH_ *parent; char *key; } TomlPath;
+
+	static void tFlush(Self self) {
+		_ b[_ used]=0;
+		if (_ used && _ oprintf(_ stream,"%s",_ b)<0) _ failed=1;
+		_ used=0;
+		}
+
+	static void tPutc(Self self,int cc) {
+		if (_ used>=BLEN) tFlush(self);
+		_ b[_ used++]=cc; _ any=1;
+		}
+
+	static void tPuts(Self self,const char *str) { while(*str) tPutc(self,*str++); }
+
+	static int tEscape(const char *string,int *code) {
+		const uchar *str=(const uchar *)string;
+		int cc=(*str);
+		if (cc<0x20 || cc==0x7F)       { *code=cc; return(1); }
+		if (cc==0xC2 && str[1]<0xA0)   { *code=str[1]; return(2); }
+		if (cc==0xE2 && str[1]==0x80 && (str[2]==0xA8 || str[2]==0xA9)) { *code=0x2000|(str[2]&0x3F);
+			return(3); }
+		if (cc==0xEF && str[1]==0xBB && str[2]==0xBF) { *code=0xFEFF; return(3); }
+		if (cc==0xEF && str[1]==0xBF && str[2]>=0xBE) { *code=0xFFC0|(str[2]&0x3F); return(3); }
+		return(0);
+		}
+
+	static pointer tString(Self self,char *str,bool lines) {
+		if (uc_faults(str)) OAbort("Non-UTF8 string(%.200s)",str);
+		tPuts(self,(lines ? "\"\"\"\n" : "\""));
+		for(int last=0;*str;) {
+			int cc=(*str),code=0,len=tEscape(str,&code);
+			if (!len || (lines && (cc=='\n' || cc=='\t'))) {
+				if (cc=='\\' || (cc=='\"' && (!lines || last=='\"' || !str[1]))) tPutc(self,'\\');
+				tPutc(self,cc); last=cc; ++str; continue;
+				}
+			char temp[16];
+			if (code=='\n')  cs_copy(temp,"\\n");
+			ei (code=='\t')  cs_copy(temp,"\\t");
+			ei (code=='\r')  cs_copy(temp,"\\r");
+			ei (code=='\f')  cs_copy(temp,"\\f");
+			ei (code=='\b')  cs_copy(temp,"\\b");
+			else             snprintf(temp,sizeof(temp),"\\u%04X",code);
+			tPuts(self,temp); str+=len; last=0;
+			}
+		tPuts(self,(lines ? "\"\"\"" : "\""));
+		return(self);
+		}
+
+	static pointer tWriteKey(Self self,char *key) {
+		bool bare=(*key!=0);
+		for(int j=0;key[j] && bare;++j) bare=isBare(key[j]);
+		if (!bare) return tString(self,key,0);
+		tPuts(self,key);
+		return(self);
+		}
+
+	static pointer tWritePath(Self self,TomlPath *path) {
+		if (path->parent) {
+			if (!tWritePath(self,path->parent)) return(0);
+			tPutc(self,'.');
+			}
+		return tWriteKey(self,path->key);
+		}
+
+	static void tReal(Self self,double rval) {
+		if (isnan(rval)) { tPuts(self,"nan"); return; }
+		if (isinf(rval)) { tPuts(self,(rval<0 ? "-inf" : "inf")); return; }
+		char buf[64];
+		for(int j=15;j<=17;++j) {
+			coda_snprintf(buf,sizeof(buf),"%.*g",j,rval);
+			if (coda_strtod(buf,0)==rval) break;
+			}
+		bool dot=cc_inString('.',buf);
+		for(char *cp=buf;*cp;++cp) {
+			if (*cp=='e' && !dot) { tPuts(self,".0"); dot=1; }
+			tPutc(self,*cp);
+			}
+		if (!dot) tPuts(self,".0");
+		}
+
+	static pointer tLeaf(Self self,Obj obj) {
+		if (isa_JsonNull(obj)) {
+			if (hasFlag(PLIST_Strict)) OAbort("Strict: <null> is not supported in TOML.");
+			tPuts(self,"{\"CF$Null\" = true}");
+			return(self);
+			}
+		if (isa_(obj,HugeUID)) {
+			if (hasFlag(PLIST_Strict)) OAbort("Strict: <uid> is not supported in TOML.");
+			char buf[64]; snprintf(buf,sizeof(buf),"{\"CF$UID\" = %lld}",*(HugeUID)obj);
+			tPuts(self,buf);
+			return(self);
+			}
+		if (isa_(obj,DateString)) {
+			if (!DateString_toGmtime(obj)) return(0);
+			tPuts(self,obj);
+			return(self);
+			}
+		if (isa_(obj,Char)) return tString(self,obj,cc_inString('\n',(char *)obj));
+		if (isa_(obj,Real)) { tReal(self,*(Real)obj); return(self); }
+
+		if (!isa_(obj,Bool) && !isa_(obj,Huge) && !isa_(obj,Data))
+			OAbort("class[%s] is not a supported TOML leaf type.",kindO(obj));
+		if (hasFlag(PLIST_Strict)) {
+			if (isa_(obj,Data)) OAbort("Strict: <data> is not supported in TOML.");
+			if (isa_(obj,Huge) && !fits64(obj)) OAbort("Strict: a TOML integer has 64 bits with a sign.");
+			}
+		cleanO Char aa=obj_(ToString,obj); if (!aa) return(0);
+		if (isa_(obj,Data)) tPuts(self,"{\"CF$Data\" = \"");
+		tPuts(self,aa);
+		if (isa_(obj,Data)) tPuts(self,"\"}");
+		return(self);
+		}
+
+	static pointer tDeeper(Self self) {
+		if (++_ iLevel>TOML_MAX_LEVEL) OAbort("too many levels(%d). Circular?",_ iLevel);
+		if (++_ nodes>TOML_MAX_NODES)
+			OAbort("more than %d nodes; shared containers expanding?",(int)TOML_MAX_NODES);
+		if (_ failed) OAbort("stream write error?");
+		return(self);
+		}
+
+	static Pointer tSortedKeysC(Self self,Dictionary dict) {
+		Pointer vector=Dictionary_AllKeysC(dict);
+		if (!hasFlag(PLIST_UnsortedDict)) pointer_sort2(vector,Dictionary_count(dict),strcmp);
+		return(vector);
+		}
+
+	static pointer tValue(Self self,Obj obj,int indent) {
+		if (!tDeeper(self)) return(0);
+		if (isa_(obj,Dictionary)) {
+			int nel=Dictionary_count((Dictionary)obj);
+			cleanC Pointer vector=tSortedKeysC(self,obj);
+			tPutc(self,'{');
+			for(int j=0;j<nel;++j) {
+				char *key=vector[j];
+				if (j) tPuts(self,", ");
+				if (!tWriteKey(self,key)) return(0);
+				tPuts(self," = ");
+				if (!tValue(self,Dictionary_keywordFromWord(key)->item,indent)) return(0);
+				}
+			tPutc(self,'}');
+			}
+		ei (isa_(obj,Array)) {
+			int nel=Array_get_count(obj); bool lines=0;
+			if (Array_isaSet(obj) && hasFlag(PLIST_Strict))
+				OAbort("Strict: <Set> not allowed in TOML as an array.");
+			for(int j=0;j<nel && !lines;++j) {
+				Obj sub=Array_subInt(obj,j); lines=(isa_(sub,Dictionary) || isa_(sub,Array));
+				}
+			tPutc(self,'[');
+			for(int j=0;j<nel;++j) {
+				if (lines) { tPutc(self,'\n'); for(int k=0;k<=indent;++k) tPuts(self,"  "); }
+				ei (j) tPutc(self,32);
+				if (!tValue(self,Array_subInt(obj,j),indent+1)) return(0);
+				if (j<nel-1) tPutc(self,',');
+				}
+			if (lines) { tPutc(self,'\n'); for(int k=0;k<indent;++k) tPuts(self,"  "); }
+			tPutc(self,']');
+			}
+		else { if (!tLeaf(self,obj)) return(0); }
+		--_ iLevel;
+		return(self);
+		}
+
+	static bool tIsTables(Obj obj) {
+		if (!isa_(obj,Array)) return(0);
+		int nel=Array_get_count(obj);
+		for(int j=0;j<nel;++j) if (!isa_(Array_subInt(obj,j),Dictionary)) return(0);
+		return(nel>0);
+		}
+
+	static pointer tHeader(Self self,TomlPath *path,char *open,char *close) {
+		if (_ any) tPutc(self,'\n');
+		tPuts(self,open);
+		if (!tWritePath(self,path)) return(0);
+		tPuts(self,close);
+		return(self);
+		}
+
+	static pointer tTable(Self self,Dictionary dict,TomlPath *path,bool element) {
+		if (!tDeeper(self)) return(0);
+		int j,nel=Dictionary_count(dict),plain=0;
+		cleanC Pointer vector=tSortedKeysC(self,dict);
+		for(j=0;j<nel;++j) {
+			Obj obj=Dictionary_keywordFromWord((char *)vector[j])->item;
+			if (!isa_(obj,Dictionary) && !tIsTables(obj)) ++plain;
+			}
+		if (path && !element && (plain || !nel)) { if (!tHeader(self,path,"[","]\n")) return(0); }
+		for(j=0;j<nel && plain;++j) {
+			char *key=vector[j]; Obj obj=Dictionary_keywordFromWord(key)->item;
+			if (isa_(obj,Dictionary) || tIsTables(obj)) continue;
+			if (!tWriteKey(self,key)) return(0);
+			tPuts(self," = ");
+			if (!tValue(self,obj,0)) return(0);
+			tPutc(self,'\n');
+			}
+		for(j=0;j<nel;++j) {
+			char *key=vector[j]; Obj obj=Dictionary_keywordFromWord(key)->item;
+			TomlPath sub={path,key};
+			if (isa_(obj,Dictionary)) { if (!tTable(self,obj,&sub,0)) return(0); }
+			ei (tIsTables(obj)) {
+				if (Array_isaSet(obj) && hasFlag(PLIST_Strict))
+					OAbort("Strict: <Set> not allowed in TOML as an array.");
+				if (!tDeeper(self)) return(0);
+				int count=Array_get_count(obj);
+				for(int k=0;k<count;++k) {
+					if (!tHeader(self,&sub,"[[","]]\n")) return(0);
+					if (!tTable(self,Array_subInt(obj,k),&sub,1)) return(0);
+					}
+				--_ iLevel;
+				}
+			}
+		--_ iLevel;
+		return(self);
+		}
+
+Obj Toml_toStream(Obj stream,Obj container,uhuge flags) {
+	if (!stream)    OAbort("Void stream?");
+	if (!container) OAbort("Void container?");
+
+	if (PList_knownFmtBad(flags,PLIST_Toml)) OAbort("bad flags 0x%llx for TOML.",flags);
+	if (!isa_(container,Dictionary))
+		OAbort("the top object of a TOML file must be a Dictionary, not a class[%s].",kindO(container));
+
+	oPrintf oprintf=(pointer)fprintf;
+	if (hasFlag2(PLIST_ObjectStream)) {
+		oprintf=OResponds(stream,oPrintf);
+		if (!oprintf) OAbort("stream does not respond to: %s",sig_oPrintf);
+		}
+	Self self=alocS(sizeat(Self));
+		_ flags=flags;
+		_ oprintf=oprintf;
+		_ stream=stream;
+
+	if (!tTable(self,container,0,0)) return(0);
+	tFlush(self);
+	if (_ failed) OAbort("stream write error?");
+	return(container);
+	}
+
+	#undef BLEN
+
+Obj Toml_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cntr,flags,Toml_toStream); }
+
+	enum { Made_Header=1, Made_Dotted, Made_Inline, Made_Tables };
+
+	typedef struct TOMLIN_ {
+		char *a;
+		char *b;
+		size_t used,room;
+		int  pos,lno,level;
+		huge nodes;
+		uhuge flags;
+		Dictionary table;
+		Dictionary made;
+		} *TOMLIN;
+	#undef  Self
+	#define Self TOMLIN
+
+	static pointer tomlAbort(Self self,Char msg) {
+		Error_F("TOML line %d: %s",_ lno+1,msg);
+		freeO(msg);
+		return(0);
+		}
+
+	#undef  abortP
+	#define abortP(...) return(tomlAbort(self,Char_F(__VA_ARGS__)))
+
+	static Obj tCheck(Self self,Obj obj) {
+		if (!obj) abortP("%s",(OError() ? OError() : "bad value"));
+		return(obj);
+		}
+
+	static inline bool isBlank2(int cc) { return(cc==32 || cc=='\t'); }
+
+	static void tBlanks(Self self) { while(isBlank2(_ a[_ pos])) ++_ pos; }
+
+	static void tComment(Self self) { if (_ a[_ pos]=='#') while(_ a[_ pos] && _ a[_ pos]!='\n') ++_ pos; }
+
+	static bool tSkip(Self self) {
+		bool lines=0;
+		while(1) {
+			tBlanks(self); tComment(self);
+			if (_ a[_ pos]!='\n') return(lines);
+			++_ pos; ++_ lno; lines=1;
+			}
+		}
+
+	static pointer tCount(Self self,int level) {
+		if (level>TOML_MAX_LEVEL) abortP("too many levels(%d)",level);
+		if (++_ nodes>TOML_MAX_NODES) abortP("more than %d nodes",(int)TOML_MAX_NODES);
+		return(self);
+		}
+
+	static void tSetMade(Self self,Obj obj,int made) {
+		char name[32]; snprintf(name,sizeof(name),"%p",obj);
+		Dict_take(_ made,name,Int4_Value(made));
+		}
+	static int tGetMade(Self self,Obj obj) {
+		char name[32]; snprintf(name,sizeof(name),"%p",obj);
+		Int4 made=Dict_sub(_ made,name); return(made ? *made : 0);
+		}
+
+	static void tPut(Self self,int cc) { if (_ used+1<_ room) _ b[_ used++]=cc; }
+
+	static pointer tEscaped(Self self,bool lines) {
+		int cc=_ a[++_ pos];
+		if (lines && (isBlank2(cc) || cc=='\n')) {
+			tBlanks(self); if (_ a[_ pos]!='\n') abortP("bad escape in a string");
+			while(isBlank2(_ a[_ pos]) || _ a[_ pos]=='\n') if (_ a[_ pos++]=='\n') ++_ lno;
+			return(self);
+			}
+		static char from[]="btnfr\"\\e";
+		static int  into[]={8,9,10,12,13,'\"','\\',27};
+		bool old=hasFlag(PLIST_Strict);
+		int digits=(cc=='u' ? 4 : cc=='U' ? 8 : cc=='x' && !old ? 2 : 0),ix=(cc ? cc_pos(cc,from) : EOF);
+		if (!digits) {
+			if (ix==EOF || (cc=='e' && old)) abortP("bad escape in a string");
+			tPut(self,into[ix]); ++_ pos;
+			return(self);
+			}
+		int code=0; ++_ pos;
+		for(int j=0;j<digits;++j) {
+			int dd=cc_toLow(_ a[_ pos]);
+			if (!(cc_is09(dd) || (dd>='a' && dd<='f'))) abortP("bad \\%c escape in a string",cc);
+			if (code<=UTF8max) code=code*16+(cc_is09(dd) ? dd-'0' : dd-'a'+10);
+			++_ pos;
+			}
+		if (code>UTF8max || (code>=0xD800 && code<=0xDFFF)) abortP("\\%c%0*X is not a char",cc,digits,code);
+		if (!code) abortP("escaped NUL in a string: a C string cannot hold it.");
+		char temp[8]; char *end=uc_encode(temp,code,0);
+		for(char *cp=temp;cp<end;++cp) tPut(self,*cp);
+		return(self);
+		}
+
+	static Obj tQuotes(Self self,bool key) {
+		int quote=_ a[_ pos]; char *str=_ a+_ pos;
+		bool lines=(str[1]==quote && str[2]==quote);
+		if (lines && key) abortP("a key cannot be a multi-line string");
+		_ pos+=(lines ? 3 : 1); _ used=0;
+		if (lines && _ a[_ pos]=='\n') { ++_ pos; ++_ lno; }
+		while(1) {
+			int cc=_ a[_ pos];
+			if (!cc || (cc=='\n' && !lines)) abortP("no closing quote");
+			if (cc==quote) {
+				if (!lines) { ++_ pos; break; }
+				int count=1; while(_ a[_ pos+count]==quote && count<5) ++count;
+				_ pos+=count;
+				if (count>=3) { while(count-->3) tPut(self,cc); break; }
+				while(count-->0) tPut(self,cc);
+				}
+			ei (cc=='\\' && quote=='\"') { if (!tEscaped(self,lines)) return(0); }
+			else { if (cc=='\n') ++_ lno; tPut(self,cc); ++_ pos; }
+			}
+		_ b[_ used]=0;
+		if ((huge)_ used+8>Memory_alocO_max())
+			abortP("string of %lld bytes is too large, the limit is %lld.",(huge)_ used,Memory_alocO_max()-8);
+		return Char_Value(_ b);
+		}
+
+	static int tDigits(char **strp,char **outp,int base) {
+		char *str=(*strp),*out=(*outp); int nel=0;
+		while(1) {
+			int cc=cc_toLow(*str),dd=(cc_is09(cc) ? cc-'0' : cc>='a' && cc<='f' ? cc-'a'+10 : 99);
+			if (dd<base) { *out++=cc; ++str; ++nel; continue; }
+			if (cc!='_') break;
+			cc=cc_toLow(str[1]); dd=(cc_is09(cc) ? cc-'0' : cc>='a' && cc<='f' ? cc-'a'+10 : 99);
+			if (!nel || dd>=base) return(-1);
+			++str;
+			}
+		*strp=str; *outp=out; *out=0;
+		return(nel);
+		}
+
+	static Obj tNumber(Self self,char *str) {
+		char buf[1100],*out=buf,*text=str; Huge made=0;
+		int base=(str[0]!='0' ? 0 : str[1]=='x' ? 16 : str[1]=='o' ? 8 : str[1]=='b' ? 2 : 0);
+		if (base) {
+			str+=2; if (base==16) { *out++='0'; *out++='x'; }
+			char *digits=out;
+			if (tDigits(&str,&out,base)<1 || *str) abortP("'%.40s' is not a TOML value",text);
+			errno=0; uhuge uval=coda_strtoull(digits,0,base);
+			if (errno && base!=16) abortP("'%.40s' is out of range",text);
+			if (!errno) snprintf(buf,sizeof(buf),"%llu",uval);
+			}
+		else {
+			if (*str=='-' || *str=='+') *out++=*str++;
+			bool zero=(*str=='0'),real=0; int nel=tDigits(&str,&out,10);
+			if (nel<1 || (zero && nel>1)) abortP("'%.40s' is not a TOML value",text);
+			if (*str=='.') {
+				*out++=*str++; real=1;
+				if (tDigits(&str,&out,10)<1) abortP("'%.40s' is not a TOML value",text);
+				}
+			if (*str=='e' || *str=='E') {
+				*out++=*str++; real=1;
+				if (*str=='-' || *str=='+') *out++=*str++;
+				if (tDigits(&str,&out,10)<1) abortP("'%.40s' is not a TOML value",text);
+				}
+			if (*str) abortP("'%.40s' is not a TOML value",text);
+			if (real) return tCheck(self,Real_FromString(0,buf));
+			}
+		made=tCheck(self,Huge2_FromString(buf)); if (!made) return(0);
+		if (hasFlag(PLIST_Strict) && !fits64(made)) { freeO(made);
+			abortP("Strict: a TOML integer has 64 bits with a sign."); }
+		return(made);
+		}
+
+	static int tTwo(char *str) { return(cc_is09(str[0]) && cc_is09(str[1]) ? (str[0]-'0')*10+str[1]-'0' : -1); }
+
+	static Obj tDate(Self self,char *text) {
+		struct_tm when; cs_blockZero(&when,sizeof(when));
+		char *str=text; when.tm_mday=1; when.tm_year=100;
+		bool day=(str[2]!=':');
+		if (day) {
+			int y1=tTwo(str),y2=(y1<0 ? -1 : tTwo(str+2));
+			if (y2<0 || str[4]!='-' || tTwo(str+5)<0 || str[7]!='-' || tTwo(str+8)<0)
+				abortP("'%.40s' is not a TOML value",text);
+			when.tm_year=y1*100+y2-1900; when.tm_mon=tTwo(str+5)-1; when.tm_mday=tTwo(str+8);
+			str+=10;
+			if (!*str) str=0;
+			ei (*str=='T' || *str=='t' || *str==32) ++str;
+			else abortP("'%.40s' is not a TOML value",text);
+			}
+		if (str) {
+			if (tTwo(str)<0 || str[2]!=':' || tTwo(str+3)<0) abortP("'%.40s' is not a TOML value",text);
+			when.tm_hour=tTwo(str); when.tm_min=tTwo(str+3); str+=5;
+			if (*str==':') {
+				if (tTwo(str+1)<0) abortP("'%.40s' is not a TOML value",text);
+				when.tm_sec=tTwo(str+1); str+=3;
+				if (*str=='.') { ++str; if (!cc_is09(*str)) abortP("'%.40s' is not a TOML value",text);
+					while(cc_is09(*str)) ++str; }
+				}
+			ei (hasFlag(PLIST_Strict)) abortP("Strict: '%.40s' has no seconds",text);
+			}
+		if (!Gmtime_check(&when)) return tCheck(self,0);
+		if (!str || !*str) return Char_Value(text);
+
+		int shift=0;
+		if (!day) abortP("'%.40s' is not a TOML value",text);
+		if (*str=='Z' || *str=='z') ++str;
+		ei ((*str=='-' || *str=='+') && tTwo(str+1)>=0 && str[3]==':' && tTwo(str+4)>=0) {
+			int hh=tTwo(str+1),mm=tTwo(str+4);
+			if (hh>23 || mm>59) abortP("bad time zone in '%.40s'",text);
+			shift=(hh*60+mm)*(*str=='-' ? 1 : -1); str+=6;
+			}
+		if (*str) abortP("'%.40s' is not a TOML value",text);
+
+		int mins=when.tm_hour*60+when.tm_min+shift;
+		if (mins<0) {
+			mins+=24*60;
+			if (--when.tm_mday<1) {
+				if (--when.tm_mon<0) { when.tm_mon=11; --when.tm_year; }
+				for(when.tm_mday=31;!Gmtime_check(&when);--when.tm_mday) ;
+				OErrorSet(0);
+				}
+			}
+		ei (mins>=24*60) {
+			mins-=24*60; ++when.tm_mday;
+			if (!Gmtime_check(&when)) {
+				OErrorSet(0); when.tm_mday=1;
+				if (++when.tm_mon>11) { when.tm_mon=0; ++when.tm_year; }
+				}
+			}
+		when.tm_hour=mins/60; when.tm_min=mins%60;
+		if (when.tm_year<-1900 || when.tm_year>9999-1900) abortP("'%.40s' is out of range in UTC",text);
+		return DateString_FromGmtime(&when);
+		}
+
+	static Obj tWord(Self self) {
+		char text[1024]; int j=0;
+		while(1) {
+			int cc=_ a[_ pos];
+			if (cc==32 && j==10 && text[4]=='-' && text[7]=='-' && tTwo(_ a+_ pos+1)>=0);
+			ei (!cc || cc==32 || cc_inString(cc,"\t\n,]}#=")) break;
+			if (j>=1000) abortP("a value is more than 1000 characters long");
+			text[j++]=cc; ++_ pos;
+			}
+		text[j]=0; if (!j) abortP("expected a value");
+		if (cs_exact(text,"true"))  return Bool_Value(1);
+		if (cs_exact(text,"false")) return Bool_Value(0);
+		char *str=text+(*text=='-' || *text=='+');
+		if (cs_exact(str,"inf")) return Real_Value(*text=='-' ? -INFINITY : INFINITY);
+		if (cs_exact(str,"nan")) return Real_Value(NAN);
+		if (tTwo(text)>=0 && (text[2]==':' || (tTwo(text+2)>=0 && text[4]=='-'))) return tDate(self,text);
+		return tNumber(self,text);
+		}
+
+	static Array tKeys(Self self) {
+		cleanO Array keys=newO(Array);
+		while(1) {
+			tBlanks(self);
+			int cc=_ a[_ pos]; Obj key=0;
+			if (cc=='\"' || cc=='\'') { key=tQuotes(self,1); if (!key) return(0); }
+			else {
+				int from=_ pos; while(isBare(_ a[_ pos])) ++_ pos;
+				if (_ pos==from) abortP("expected a key");
+				if ((huge)(_ pos-from)+8>Memory_alocO_max()) abortP("a key is too large");
+				key=newOC(Char,_ pos-from+1); cs_blockCopy(key,_ a+from,_ pos-from);
+				}
+			Array_take(keys,key);
+			if (Array_count(keys)>TOML_MAX_LEVEL) abortP("too many levels(%d)",Array_count(keys));
+			tBlanks(self);
+			if (_ a[_ pos]!='.') return keepO(keys);
+			++_ pos;
+			}
+		}
+
+	static Obj tLoadValue(Self self,int level) ;
+
+	static pointer tKeyValue(Self self,Dictionary dict,int level) {
+		cleanO Array keys=tKeys(self); if (!keys) return(0);
+		if (_ a[_ pos]!='=') abortP("expected '=' after the key");
+		++_ pos;
+		int nel=Array_count(keys);
+		for(int j=0;j<nel-1;++j) {
+			char *key=Array_sub(keys,j); Obj sub=Dict_sub(dict,key);
+			if (!sub) {
+				if (!tCount(self,level+1)) return(0);
+				sub=newO(Dictionary); Dict_take(dict,key,sub); tSetMade(self,sub,Made_Dotted);
+				}
+			ei (!isa_(sub,Dictionary) || tGetMade(self,sub)!=Made_Dotted)
+				abortP("'%.40s' is already defined",key);
+			dict=sub; ++level;
+			}
+		char *key=Array_sub(keys,nel-1);
+		if (Dict_sub(dict,key)) abortP("'%.40s' is already defined",key);
+		tBlanks(self);
+		Obj obj=tLoadValue(self,level+1); if (!obj) return(0);
+		Dict_take(dict,key,obj);
+		return(self);
+		}
+
+	static Obj tInline(Self self,int level) {
+		cleanO Dictionary dict=newO(Dictionary);
+		bool old=hasFlag(PLIST_Strict); int nel=0;
+		++_ pos;
+		while(1) {
+			if (old) tBlanks(self); else tSkip(self);
+			if (_ a[_ pos]=='}' && !(old && nel)) break;
+			if (!tKeyValue(self,dict,level)) return(0);
+			if (old) tBlanks(self); else tSkip(self);
+			++nel;
+			if (_ a[_ pos]=='}') break;
+			if (_ a[_ pos]!=',') abortP("expected ',' or '}'");
+			++_ pos;
+			}
+		++_ pos;
+		if (Dictionary_count(dict)==1 && !old) {
+			Keyword key=Dictionary_scan(dict);
+			if (cs_exact("CF$UID", key->word) && isa_(key->item,Huge))
+				return HugeUID_Value(*(Huge)key->item);
+			if (cs_exact("CF$Null",key->word) && isa_(key->item,Bool) && *(Bool)key->item)
+				return JsonNull_Value();
+			if (cs_exact("CF$Date",key->word) && isa_(key->item,Char))
+				return tCheck(self,DateString_FromString(0,key->item));
+			if (cs_exact("CF$Data",key->word) && isa_(key->item,Char))
+				return tCheck(self,Data_FromString(0,key->item));
+			}
+		tSetMade(self,dict,Made_Inline);
+		return keepO(dict);
+		}
+
+	static Obj tArray(Self self,int level) {
+		cleanO Array array=newO(Array);
+		++_ pos;
+		while(1) {
+			tSkip(self);
+			if (_ a[_ pos]==']') break;
+			Obj obj=tLoadValue(self,level+1); if (!obj) return(0);
+			if (isa_JsonNull(obj)) { Array_add(array,0); freeO(obj); }
+			  else Array_take(array,obj);
+			tSkip(self);
+			if (_ a[_ pos]==']') break;
+			if (_ a[_ pos]!=',') abortP("expected ',' or ']'");
+			++_ pos;
+			}
+		++_ pos;
+		return keepO(array);
+		}
+
+	static Obj tLoadValue(Self self,int level) {
+		if (!tCount(self,level)) return(0);
+		int cc=_ a[_ pos];
+		if (cc=='\"' || cc=='\'') return tQuotes(self,0);
+		if (cc=='[') return tArray(self,level);
+		if (cc=='{') return tInline(self,level);
+		return tWord(self);
+		}
+
+	static pointer tLoadHeader(Self self,Dictionary dict) {
+		bool tables=(_ a[_ pos+1]=='['); int level=1;
+		_ pos+=(tables ? 2 : 1);
+		cleanO Array keys=tKeys(self); if (!keys) return(0);
+		if (_ a[_ pos]!=']' || (tables && _ a[_ pos+1]!=']'))
+			abortP("expected '%s' after the key",(tables ? "]]" : "]"));
+		_ pos+=(tables ? 2 : 1);
+
+		int nel=Array_count(keys);
+		for(int j=0;j<nel;++j) {
+			char *key=Array_sub(keys,j); Obj sub=Dict_sub(dict,key); bool last=(j==nel-1);
+			++level;
+			if (last && tables) {
+				if (!sub) {
+					if (!tCount(self,level)) return(0);
+					sub=newO(Array); Dict_take(dict,key,sub); tSetMade(self,sub,Made_Tables);
+					}
+				ei (!isa_(sub,Array) || tGetMade(self,sub)!=Made_Tables)
+					abortP("'%.40s' is already defined",key);
+				if (!tCount(self,++level)) return(0);
+				dict=newO(Dictionary); Array_take((Array)sub,dict); tSetMade(self,dict,Made_Header);
+				break;
+				}
+			if (!sub) {
+				if (!tCount(self,level)) return(0);
+				sub=newO(Dictionary); Dict_take(dict,key,sub);
+				if (last) tSetMade(self,sub,Made_Header);
+				}
+			ei (last) {
+				if (!isa_(sub,Dictionary) || tGetMade(self,sub)) abortP("'%.40s' is already defined",key);
+				tSetMade(self,sub,Made_Header);
+				}
+			ei (isa_(sub,Array) && tGetMade(self,sub)==Made_Tables) {
+				sub=Array_sub((Array)sub,Array_count((Array)sub)-1); ++level;
+				}
+			ei (!isa_(sub,Dictionary) || tGetMade(self,sub)==Made_Inline)
+				abortP("'%.40s' is already defined",key);
+			dict=sub;
+			}
+		_ table=dict; _ level=level;
+		return(self);
+		}
+
+Obj Toml_FromBlock(int count,pointer block,uhuge flags) {
+	if (!block || count<0) OAbort("Null data!");
+	if ((flags&~PLIST_KNOWN) || (PList_formats(flags) && !(flags&PLIST_Toml)))
+		OAbort("bad flags 0x%llx for TOML.",flags);
+
+	char *text=block;
+	if (count>=3 && 0==cs_blockCmp(text,BOMx3,3)) { text+=3; count-=3; }
+	while(count>0 && !text[count-1]) --count;
+
+	cleanC Char copy=allocC((size_t)count+1);
+	int nel=0;
+	for(int j=0;j<count;++j) {
+		int cc=(uchar)text[j];
+		if (cc=='\r' && j+1<count && text[j+1]=='\n') continue;
+		if ((cc<0x20 && cc!='\n' && cc!='\t') || cc==0x7F)
+			OAbort("control character 0x%02x in the TOML text (offset %d).",cc,j);
+		copy[nel++]=cc;
+		}
+	if (uc_faults(copy))     OAbort("Non-UTF8 TOML text.");
+
+	Self self=alocS(sizeat(Self));
+		_ flags=flags;
+		_ a=copy;
+		_ room=(size_t)nel+16;
+	cleanC Char string=allocC(_ room);     _ b=string;
+	cleanO Dictionary made=newO(Dictionary); _ made=made;
+	cleanO Dictionary top=newO(Dictionary);
+		_ table=top; _ level=1;
+
+	while(1) {
+		tSkip(self); if (!_ a[_ pos]) break;
+		if (_ a[_ pos]=='[') { if (!tLoadHeader(self,top)) return(0); }
+		  else               { if (!tKeyValue(self,_ table,_ level)) return(0); }
+		if (!tSkip(self) && _ a[_ pos]) abortP("unexpected text '%.20s' at the end of the line",_ a+_ pos);
+		}
+	PList_set_lastLoadType(PLIST_Toml);
+	return keepO(top);
+	}
+
+Obj Toml_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,Toml_FromBlock); }
+
+	#include <math.h>
+	#include <errno.h>
+
+	#define YAML_MAX_NODES (1<<20)
+	#define YAML_MAX_TEXT  (1<<28)
+	#define YAML_MAX_LEVEL 100
+
+static bool yamlWord(char *str) {
+	static char *words[]={"y","n","yes","no","on","off","true","false","null","nan","inf","infinity",0};
+	for(int j=0;words[j];++j) if (cs_exactCap(words[j],str)) return(1);
+	return(0);
+	}
+
+	#define BLEN 4096
+	typedef struct YAMLOUT_ {
+		int  iLevel,used;
+		bool failed;
+		huge nodes;
+		uhuge flags;
+		oPrintf oprintf;
+		Obj stream;
+		char b[BLEN+16];
+		} *YAMLOUT;
+	#undef  Self
+	#define Self YAMLOUT
+
+	static void yFlush(Self self) {
+		_ b[_ used]=0;
+		if (_ used && _ oprintf(_ stream,"%s",_ b)<0) _ failed=1;
+		_ used=0;
+		}
+
+	static void yPutc(Self self,int cc) {
+		if (_ used>=BLEN) yFlush(self);
+		_ b[_ used++]=cc;
+		}
+
+	static void yPuts(Self self,const char *str) { while(*str) yPutc(self,*str++); }
+
+	static void yIndent(Self self,int col) { while(col-->0) yPutc(self,32); }
+
+	static int yEscape(const char *string,int *code) {
+		const uchar *str=(const uchar *)string;
+		int cc=(*str);
+		if (cc<0x20 || cc==0x7F)       { *code=cc; return(1); }
+		if (cc==0xC2 && str[1]<0xA0)   { *code=str[1]; return(2); }
+		if (cc==0xE2 && str[1]==0x80 && (str[2]==0xA8 || str[2]==0xA9)) { *code=0x2000|(str[2]&0x3F);
+			return(3); }
+		if (cc==0xEF && str[1]==0xBB && str[2]==0xBF) { *code=0xFEFF; return(3); }
+		if (cc==0xEF && str[1]==0xBF && str[2]>=0xBE) { *code=0xFFC0|(str[2]&0x3F); return(3); }
+		return(0);
+		}
+
+	static void yQuoted(Self self,const char *str) {
+		yPutc(self,'\"');
+		while(*str) {
+			int cc=(*str),code=0,len=yEscape(str,&code);
+			if (!len) {
+				if (cc=='\\' || cc=='\"') yPutc(self,'\\');
+				yPutc(self,cc); ++str; continue;
+				}
+			char temp[16];
+			if (code=='\n')     cs_copy(temp,"\\n");
+			ei (code=='\t')     cs_copy(temp,"\\t");
+			ei (code=='\r')     cs_copy(temp,"\\r");
+			ei (code<0x100)     snprintf(temp,sizeof(temp),"\\x%02X",code);
+			else                snprintf(temp,sizeof(temp),"\\u%04X",code);
+			yPuts(self,temp); str+=len;
+			}
+		yPutc(self,'\"');
+		}
+
+	static bool yPlainOk(char *str) {
+		int cc=(*str),code;
+		if (!(cc_isAlpha(cc) || cc=='_' || cc=='/' || (cc&0x80))) return(0);
+		if (yamlWord(str)) return(0);
+		if ((cc=='e' || cc=='E') && cc_is09(str[1])) return(0);
+		for(int j=0;str[j];++j) {
+			cc=str[j];
+			if (yEscape(str+j,&code)) return(0);
+			if (cc_inString(cc,"#\"'`{}[]\\")) return(0);
+			if (cc==':' && (!str[j+1] || str[j+1]==32)) return(0);
+			if (cc==32 && !str[j+1]) return(0);
+			}
+		return(1);
+		}
+
+	static bool yBlockOk(char *str) {
+		int code,last=0;
+		if (*str==32 || *str=='\t' || *str=='\n') return(0);
+		bool lines=0;
+		for(int j=0;str[j];++j) {
+			int cc=str[j];
+			if (cc=='\n') { lines=1; continue; }
+			if (cc!='\t' && yEscape(str+j,&code)) return(0);
+			last=cc;
+			}
+		return(lines && last!=32 && last!='\t');
+		}
+
+	static void yBlock(Self self,char *str,int col) {
+		int len=cs_length(str);
+		yPuts(self,"|");
+		if (str[len-1]!='\n') yPuts(self,"-");
+		ei (str[len-2]=='\n') yPuts(self,"+");
+		bool start=1; yPutc(self,'\n');
+		for(;*str;++str) {
+			if (start && *str!='\n') yIndent(self,col);
+			start=(*str=='\n');
+			yPutc(self,*str);
+			}
+		if (!start) yPutc(self,'\n');
+		}
+
+	static pointer yString(Self self,char *str) {
+		if (uc_faults(str)) OAbort("Non-UTF8 string(%.200s)",str);
+		if (yPlainOk(str)) yPuts(self,str);
+		  else             yQuoted(self,str);
+		return(self);
+		}
+
+	static void yReal(Self self,double rval) {
+		if (isnan(rval)) { yPuts(self,".nan"); return; }
+		if (isinf(rval)) { yPuts(self,(rval<0 ? "-.inf" : ".inf")); return; }
+		char buf[64];
+		for(int j=15;j<=17;++j) {
+			coda_snprintf(buf,sizeof(buf),"%.*g",j,rval);
+			if (coda_strtod(buf,0)==rval) break;
+			}
+		bool dot=cc_inString('.',buf);
+		for(char *cp=buf;*cp;++cp) {
+			if (*cp=='e' && !dot) { yPuts(self,".0"); dot=1; }
+			yPutc(self,*cp);
+			}
+		if (!dot) yPuts(self,".0");
+		}
+
+	static void yData(Self self,char *str,int col) {
+		int chunk=PList_chunk(_ flags);
+		if (chunk && (chunk<4 || chunk>4095)) chunk=72;
+		yPuts(self,"!!binary ");
+		if (!chunk || !*str) { yPutc(self,'\"'); yPuts(self,str); yPuts(self,"\"\n"); return; }
+		yPutc(self,'|');
+		for(int j=0;str[j];++j) {
+			if (j%chunk==0) { yPutc(self,'\n'); yIndent(self,col); }
+			yPutc(self,str[j]);
+			}
+		yPutc(self,'\n');
+		}
+
+	static pointer yLeaf(Self self,Obj obj,int col) {
+		if (isa_JsonNull(obj)) yPuts(self,"null");
+		ei (isa_(obj,HugeUID)) {
+			if (hasFlag(PLIST_Strict)) OAbort("Strict: <uid> is not supported in YAML.");
+			char buf[64]; snprintf(buf,sizeof(buf),"{CF$UID: %lld}",*(HugeUID)obj);
+			yPuts(self,buf);
+			}
+		ei (isa_(obj,DateString)) {
+			if (!DateString_toGmtime(obj)) return(0);
+			yPuts(self,obj);
+			}
+		ei (isa_(obj,Char)) {
+			if (yBlockOk(obj)) {
+				if (uc_faults(obj)) OAbort("Non-UTF8 string(%.200s)",(char *)obj);
+				yBlock(self,obj,col);
+				return(self);
+				}
+			if (!yString(self,obj)) return(0);
+			}
+		ei (isa_(obj,Real)) yReal(self,*(Real)obj);
+		ei (isa_(obj,Bool) || isa_(obj,Huge) || isa_(obj,Data)) {
+			cleanO Char aa=obj_(ToString,obj); if (!aa) return(0);
+			if (isa_(obj,Data)) { yData(self,aa,col); return(self); }
+			yPuts(self,aa);
+			}
+		else OAbort("class[%s] is not a supported YAML leaf type.",kindO(obj));
+		yPutc(self,'\n');
+		return(self);
+		}
+
+	static pointer yItem(Self self,Obj obj,int col,bool afterKey) ;
+
+	static pointer yArray(Self self,Array array,int col) {
+		int nel=Array_get_count(array);
+		for(int j=0;j<nel;++j) {
+			if (j) yIndent(self,col);
+			yPuts(self,"- ");
+			if (!yItem(self,Array_subInt(array,j),col+2,0)) return(0);
+			}
+		return(self);
+		}
+
+	static pointer yDict(Self self,Dictionary dict,int col) {
+		int nel=Dictionary_count(dict);
+		cleanC Pointer vector=Dictionary_AllKeysC(dict);
+		if (!hasFlag(PLIST_UnsortedDict)) pointer_sort2(vector,nel,strcmp);
+		for(int j=0;j<nel;++j) {
+			char *key=vector[j];
+			Obj obj=Dictionary_keywordFromWord(key)->item;
+			if (j) yIndent(self,col);
+			bool longkey=(strlen(key)>250);
+			if (longkey) yPuts(self,"? ");
+			if (!yString(self,key)) return(0);
+			if (longkey) { yPutc(self,'\n'); yIndent(self,col); }
+			yPutc(self,':');
+			if (!yItem(self,obj,col+2,1)) return(0);
+			}
+		return(self);
+		}
+
+	static pointer yItem(Self self,Obj obj,int col,bool afterKey) {
+		if (++_ iLevel>YAML_MAX_LEVEL) OAbort("too many levels(%d). Circular?",_ iLevel);
+		if (++_ nodes>YAML_MAX_NODES)
+			OAbort("more than %d nodes; shared containers expanding?",(int)YAML_MAX_NODES);
+		if (_ failed) OAbort("stream write error?");
+
+		bool isdict=isa_(obj,Dictionary),isarray=isa_(obj,Array);
+		if (isarray && Array_isaSet(obj) && hasFlag(PLIST_Strict))
+			OAbort("Strict: <Set> not allowed in YAML as a sequence.");
+
+		int nel=(isdict ? Dictionary_count((Dictionary)obj) : isarray ? Array_get_count(obj) : 0);
+		if (nel) {
+			if (afterKey) { yPutc(self,'\n'); yIndent(self,col); }
+			if (!(isdict ? yDict(self,obj,col) : yArray(self,obj,col))) return(0);
+			}
+		else {
+			if (afterKey) yPutc(self,32);
+			if (isdict)  yPuts(self,"{}\n");
+			ei (isarray) yPuts(self,"[]\n");
+			else { if (!yLeaf(self,obj,(col ? col : 2))) return(0); }
+			}
+		--_ iLevel;
+		return(self);
+		}
+
+Obj Yaml_toStream(Obj stream,Obj container,uhuge flags) {
+	if (!stream)    OAbort("Void stream?");
+	if (!container) OAbort("Void container?");
+
+	if (PList_knownFmtBad(flags,PLIST_Yaml)) OAbort("bad flags 0x%llx for YAML.",flags);
+
+	oPrintf oprintf=(pointer)fprintf;
+	if (hasFlag2(PLIST_ObjectStream)) {
+		oprintf=OResponds(stream,oPrintf);
+		if (!oprintf) OAbort("stream does not respond to: %s",sig_oPrintf);
+		}
+	Self self=alocS(sizeat(Self));
+		_ flags=flags;
+		_ oprintf=oprintf;
+		_ stream=stream;
+
+	yPuts(self,"---\n");
+	if (!yItem(self,container,0,0)) return(0);
+	yFlush(self);
+	if (_ failed) OAbort("stream write error?");
+	return(container);
+	}
+
+	#undef BLEN
+
+Obj Yaml_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cntr,flags,Yaml_toStream); }
+
+enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, Tag_Date, Tag_Map, Tag_Seq };
+	static char *yamlTags[]={"","str","int","float","bool","null","binary","timestamp","map","seq",0};
+
+	enum { Node_Compact=1, Node_SeqOk=2, Node_Key=4 };
+
+	typedef struct YAMLPROP_ { int tag; char anchor[128]; } YamlProp;
+
+	typedef struct YAMLIN_ {
+		char *a;
+		char *b;
+		size_t used,room;
+		int  pos,bol,lno,iLevel;
+		bool tabbed;
+		huge nodes,text;
+		uhuge flags;
+		Dictionary anchors;
+		} *YAMLIN;
+	#undef  Self
+	#define Self YAMLIN
+
+	static pointer yamlAbort(Self self,Char msg) {
+		Error_F("YAML line %d: %s",_ lno+1,msg);
+		freeO(msg);
+		return(0);
+		}
+
+	#undef  abortP
+	#define abortP(...) return(yamlAbort(self,Char_F(__VA_ARGS__)))
+
+	static Obj yCheck(Self self,Obj obj) {
+		if (!obj) abortP("%s",(OError() ? OError() : "bad value"));
+		return(obj);
+		}
+
+	static inline bool isBlank(int cc) { return(cc==32 || cc=='\t'); }
+	static inline bool isEnd(int cc)   { return(cc==0 || cc=='\n'); }
+	static inline bool isGap(int cc)   { return(isBlank(cc) || isEnd(cc)); }
+	static inline bool isFlow(int cc)  { return(cc==',' || cc=='[' || cc==']' || cc=='{' || cc=='}'); }
+
+	static void yLine(Self self) { ++_ pos; ++_ lno; _ bol=_ pos; _ tabbed=0; }
+	static int  yCol(Self self)  { return(_ pos - _ bol); }
+
+	static bool yMark(Self self,int pos,char *mark) {
+		return(0==strncmp(_ a+pos,mark,3) && isGap(_ a[pos+3]));
+		}
+	static bool yEnd(Self self) {
+		if (!_ a[_ pos]) return(1);
+		return(_ pos==_ bol && (yMark(self,_ pos,"---") || yMark(self,_ pos,"...")));
+		}
+
+	static void yBlanks(Self self) { while(isBlank(_ a[_ pos])) ++_ pos; }
+
+	static void ySkip(Self self) {
+		bool lead=(_ pos==_ bol);
+		while(1) {
+			int cc=_ a[_ pos];
+			if (cc==32) ++_ pos;
+			ei (cc=='\t') { if (lead) _ tabbed=1; ++_ pos; }
+			ei (cc=='\n') { yLine(self); lead=1; }
+			ei (cc=='#' && (_ pos==0 || isGap(_ a[_ pos-1]))) { while(!isEnd(_ a[_ pos])) ++_ pos; }
+			else return;
+			}
+		}
+
+	static void yPut(Self self,int cc)  { if (_ used+1<_ room) _ b[_ used++]=cc; }
+	static void yPutn(Self self,int cc,int count) { while(count-->0) yPut(self,cc); }
+
+	static bool yPlainStart(Self self,bool flow) {
+		int cc=_ a[_ pos],c2=(cc ? _ a[_ pos+1] : 0);
+		if (cc=='-' || cc=='?' || cc==':') return(!isGap(c2) && !(flow && isFlow(c2)));
+		return(!isGap(cc) && !cc_inString(cc,",[]{}#&*!|>'\"%@`"));
+		}
+
+	static void yPlain(Self self,int parent,bool flow,bool oneline) {
+		_ used=0;
+		while(1) {
+			int p,end=_ pos;
+			for(p=_ pos;!isEnd(_ a[p]);++p) {
+				int cc=_ a[p],c2=_ a[p+1];
+				if (isBlank(cc)) continue;
+				if (cc==':' && (isGap(c2) || (flow && isFlow(c2)))) break;
+				if (cc=='#' && p>_ pos && isBlank(_ a[p-1])) break;
+				if (flow && isFlow(cc)) break;
+				end=p+1;
+				}
+			for(int j=_ pos;j<end;++j) yPut(self,_ a[j]);
+			_ pos=end;
+			if (oneline || !isEnd(_ a[p])) return;
+
+			struct YAMLIN_ save=(*self);
+			int breaks=0,indent=0;
+			while(1) {
+				yBlanks(self);
+				if (_ a[_ pos]!='\n') break;
+				yLine(self); ++breaks;
+				for(indent=0;_ a[_ pos+indent]==32;++indent) ;
+				}
+			int cc=_ a[_ pos],c2=(cc ? _ a[_ pos+1] : 0);
+			if (yEnd(self) || (!flow && indent<=parent) || cc=='#' || (flow && isFlow(cc)) ||
+				(cc==':' && (isGap(c2) || (flow && isFlow(c2))))) { *self=save; return; }
+			if (breaks==1) yPut(self,32); else yPutn(self,'\n',breaks-1);
+			}
+		}
+
+	static pointer yFold(Self self,size_t keep) {
+		int breaks=0;
+		while(_ used>keep && isBlank(_ b[_ used-1])) --_ used;
+		while(_ a[_ pos]=='\n') {
+			yLine(self); ++breaks;
+			if (_ a[_ pos] && yEnd(self)) abortP("document marker inside a quoted string");
+			yBlanks(self);
+			}
+		if (breaks==1) yPut(self,32); else yPutn(self,'\n',breaks-1);
+		return(self);
+		}
+
+	static int yHex(Self self,int digits) {
+		int code=0;
+		for(int j=0;j<digits;++j) {
+			int cc=cc_toLow(_ a[_ pos]);
+			if (!(cc_is09(cc) || (cc>='a' && cc<='f'))) return(-1);
+			if (code>UTF8max) return(-1);
+			code=code*16+(cc_is09(cc) ? cc-'0' : cc-'a'+10); ++_ pos;
+			}
+		return(code);
+		}
+
+	static pointer yEscaped(Self self) {
+		static char from[]="0abtnvfre \"/\\N_LP\t";
+		static int  into[]={0,7,8,9,10,11,12,13,27,32,'\"','/','\\',0x85,0xA0,0x2028,0x2029,9};
+		int cc=_ a[++_ pos]; if (!cc) abortP("no closing quote");
+		if (cc=='\n') {
+			yLine(self); yBlanks(self);
+			while(_ a[_ pos]=='\n') { yLine(self); yBlanks(self); yPut(self,'\n'); }
+			return(self);
+			}
+		++_ pos;
+		int code,digits=(cc=='x' ? 2 : cc=='u' ? 4 : cc=='U' ? 8 : 0);
+		if (digits) {
+			code=yHex(self,digits); if (code<0 || code>UTF8max) abortP("bad \\%c escape in a string",cc);
+			if ((code&~0x3FF)==0xD800 && _ a[_ pos]=='\\' && _ a[_ pos+1]=='u') {
+				int back=_ pos; _ pos+=2;
+				int low=yHex(self,4);
+				if ((low&~0x3FF)==0xDC00) code=((code&0x3FF)<<10 | (low&0x3FF))+0x10000;
+				  else _ pos=back;
+				}
+			if (code>=0xD800 && code<=0xDFFF) {
+				if (hasFlag(PLIST_Strict)) abortP("unpaired surrogate \\u%04X in a string",code);
+				code=0xFFFD;
+				}
+			}
+		else {
+			int ix=cc_pos(cc,from); if (ix==EOF) abortP("bad escape \\%c in a string",cc);
+			code=into[ix];
+			}
+		if (!code) abortP("escaped NUL in a string: a C string cannot hold it.");
+		char temp[8]; char *end=uc_encode(temp,code,0);
+		for(char *cp=temp;cp<end;++cp) yPut(self,*cp);
+		return(self);
+		}
+
+	static pointer yQuotes(Self self) {
+		int quote=_ a[_ pos++]; size_t keep=0;
+		_ used=0;
+		while(1) {
+			int cc=_ a[_ pos]; if (!cc) abortP("no closing quote");
+			if (cc==quote) {
+				++_ pos;
+				if (quote!='\'' || _ a[_ pos]!='\'') return(self);
+				yPut(self,cc); ++_ pos;
+				}
+			ei (cc=='\n') { if (!yFold(self,keep)) return(0); keep=_ used; }
+			ei (cc=='\\' && quote=='\"') { if (!yEscaped(self)) return(0); keep=_ used; }
+			else { yPut(self,cc); ++_ pos; }
+			}
+		}
+
+	static pointer yBlockText(Self self,int parent) {
+		bool folded=(_ a[_ pos++]=='>');
+		int chomp=0,indent=0;
+		_ used=0;
+		while(1) {
+			int cc=_ a[_ pos];
+			if (!chomp && (cc=='+' || cc=='-')) chomp=cc;
+			ei (!indent && cc>='1' && cc<='9') indent=cc-'0'+(parent>0 ? parent : 0);
+			else break;
+			++_ pos;
+			}
+		int start=_ pos; yBlanks(self);
+		if (_ a[_ pos]=='#' && _ pos>start) while(!isEnd(_ a[_ pos])) ++_ pos;
+		if (!isEnd(_ a[_ pos])) abortP("text after the block scalar indicator");
+		if (_ a[_ pos]) yLine(self);
+
+		if (!indent) {
+			int p=_ pos,blank=0;
+			while(1) {
+				int from=p; while(_ a[p]==32) ++p;
+				indent=p-from;
+				if (!indent && (yMark(self,p,"---") || yMark(self,p,"..."))) { indent=-1; break; }
+				if (!isEnd(_ a[p])) break;
+				if (indent>blank) blank=indent;
+				if (!_ a[p++]) { indent=-1; break; }
+				}
+			if (indent<=parent) indent=(blank>parent ? blank : parent+1);
+			ei (blank>indent) abortP("a blank line is indented more than the block scalar");
+			}
+
+		int breaks=0; bool any=0,prevflat=0;
+		while(_ a[_ pos] && !yEnd(self)) {
+			int spaces=0; while(spaces<indent && _ a[_ pos+spaces]==32) ++spaces;
+			int cc=_ a[_ pos+spaces];
+			if (cc=='\n') { _ pos+=spaces; yLine(self); ++breaks; continue; }
+			if (!cc) { _ pos+=spaces; if (spaces && !any) ++breaks; break; }
+			if (spaces<indent) break;
+			_ pos+=spaces;
+			bool flat=!isBlank(cc);
+			if (!any)  yPutn(self,'\n',breaks);
+			ei (!folded || !prevflat || !flat) yPutn(self,'\n',breaks+1);
+			ei (breaks) yPutn(self,'\n',breaks);
+			else yPut(self,32);
+			while(!isEnd(_ a[_ pos])) yPut(self,_ a[_ pos++]);
+			any=1; prevflat=flat; breaks=0;
+			if (_ a[_ pos]) yLine(self);
+			}
+		if (any && chomp!='-') yPut(self,'\n');
+		if (chomp=='+') yPutn(self,'\n',breaks);
+		return(self);
+		}
+
+	static bool yWordOk(char *str,char *low) {
+		if (cs_exact(str,low)) return(1);
+		if (str[0]!=cc_toCap(low[0])) return(0);
+		if (cs_exact(str+1,low+1)) return(1);
+		int j; for(j=0;low[j];++j) if (str[j]!=cc_toCap(low[j])) return(0);
+		return(!str[j]);
+		}
+	static bool yNullOk(char *str) { return(!*str || cs_exact(str,"~") || yWordOk(str,"null")); }
+
+	static int yIntOk(char *str) {
+		int j,base=10;
+		if (str[0]=='0' && (str[1]=='x' || str[1]=='o')) {
+			base=(str[1]=='x' ? 16 : 8);
+			for(j=2;str[j];++j) if (!cc_inString(str[j],(base==16 ? "0123456789abcdefABCDEF" : "01234567")))
+				return(0);
+			return(j>2 ? base : 0);
+			}
+		if (*str=='-' || *str=='+') ++str;
+		for(j=0;str[j];++j) if (!cc_is09(str[j])) return(0);
+		return(j ? base : 0);
+		}
+
+	static bool yRealOk(char *str) {
+		if (*str=='-' || *str=='+') ++str;
+		int digits=0;
+		while(cc_is09(*str)) { ++str; ++digits; }
+		if (*str=='.') { ++str; while(cc_is09(*str)) { ++str; ++digits; } }
+		if (!digits) return(0);
+		if (*str=='e' || *str=='E') { ++str;
+			if (*str=='-' || *str=='+') ++str;
+			if (!cc_is09(*str)) return(0);
+			while(cc_is09(*str)) ++str;
+			}
+		return(*str==0);
+		}
+
+	static bool yInfNan(char *str,double *out) {
+		if (yWordOk(str+(*str=='.'),"nan") && *str=='.') { *out=NAN; return(1); }
+		int neg=(*str=='-');
+		if (*str=='-' || *str=='+') ++str;
+		if (*str!='.' || !yWordOk(str+1,"inf")) return(0);
+		*out=(neg ? -INFINITY : INFINITY); return(1);
+		}
+
+	static bool yDateOk(char *str) {
+		static char form[]="0000-00-00T00:00:00Z";
+		for(int j=0;j<(int)sizeof(form);++j)
+			if (form[j]=='0' ? !cc_is09(str[j]) : str[j]!=form[j]) return(0);
+		return(1);
+		}
+
+	static Obj yText(Self self) {
+		if ((huge)_ used+8>Memory_alocO_max())
+			abortP("string of %lld bytes is too large, the limit is %lld.",(huge)_ used,Memory_alocO_max()-8);
+		return Char_Value(_ b);
+		}
+
+	static Obj yScalar(Self self,int tag,bool plain,bool key) {
+		char *str=_ b; str[_ used]=0;
+		if (key) {
+			if (tag!=Tag_None && tag!=Tag_Str) abortP("a key must be a string, not !!%s",yamlTags[tag]);
+			return yText(self);
+			}
+		if (tag==Tag_Str || (tag==Tag_None && !plain)) return yText(self);
+		bool any=(tag==Tag_None);
+
+		if ((any || tag==Tag_Null) && yNullOk(str)) return JsonNull_Value();
+		if (any || tag==Tag_Bool) {
+			if (yWordOk(str,"true"))  return Bool_Value(1);
+			if (yWordOk(str,"false")) return Bool_Value(0);
+			}
+		int base=yIntOk(str);
+		if ((base || yRealOk(str)) && _ used>1000 && tag!=Tag_Binary)
+			abortP("number is %lld characters long",(huge)_ used);
+		if (base && (any || tag==Tag_Int)) {
+			if (base==10) return yCheck(self,Huge2_FromString(str));
+			errno=0; uhuge uval=coda_strtoull(str+2,0,base);
+			if (errno && base==16) return yCheck(self,Huge2_FromString(str));
+			if (errno) abortP("Bad Value or Range for <integer>");
+			char buf[64]; snprintf(buf,sizeof(buf),"%llu",uval);
+			return Huge2_FromString(buf);
+			}
+		if (any || tag==Tag_Float) {
+			double dval;
+			if (yInfNan(str,&dval)) return Real_Value(dval);
+			if (yRealOk(str)) return yCheck(self,Real_FromString(0,str));
+			}
+		if (any && yDateOk(str)) {
+			Obj date=DateString_FromString(0,str); if (date) return(date);
+			OErrorSet(0);
+			}
+		if (tag==Tag_Date)   return yCheck(self,DateString_FromString(0,str));
+		if (tag==Tag_Binary) return yCheck(self,Data_FromString(0,str));
+		if (!any) abortP("'%.40s' is not a !!%s",str,yamlTags[tag]);
+		return yText(self);
+		}
+
+	static pointer yName(Self self,char *name,int size) {
+		int j=0; ++_ pos;
+		while(!isGap(_ a[_ pos]) && !isFlow(_ a[_ pos])) {
+			if (j>=size-1) abortP("anchor name is longer than %d bytes",size-1);
+			name[j++]=_ a[_ pos++];
+			}
+		name[j]=0; if (!j) abortP("anchor without a name");
+		return(self);
+		}
+
+	static pointer yProp(Self self,YamlProp *prop) {
+		if (_ a[_ pos]=='&') {
+			if (prop->anchor[0]) abortP("two anchors on one value");
+			if (!yName(self,prop->anchor,sizeof(prop->anchor))) return(0);
+			Dictionary_removeKey(_ anchors,prop->anchor);
+			return(self);
+			}
+		if (prop->tag) abortP("two tags on one value");
+		char name[64]; int j=0;
+		bool angle=(_ a[_ pos+1]=='<');
+		while(!isGap(_ a[_ pos]) && (angle || !isFlow(_ a[_ pos]))) {
+			if (j>=(int)sizeof(name)-1) abortP("tag is longer than %d bytes",(int)sizeof(name)-1);
+			name[j++]=_ a[_ pos++];
+			}
+		name[j]=0;
+		if (cs_exact(name,"!")) { prop->tag=Tag_Str; return(self); }
+		static char longtag[]="!<tag:yaml.org,2002:";
+		char *str=name;
+		if (cs_prefix(longtag,name) && name[j-1]=='>') { name[j-1]=0; str+=sizeof(longtag)-1; }
+		ei (cs_prefix("!!",name)) str+=2;
+		else abortP("tag %s is not supported",name);
+		for(int tag=1;yamlTags[tag];++tag)
+			if (cs_exact(str,yamlTags[tag])) { prop->tag=tag; return(self); }
+		abortP("tag %s is not supported",name);
+		}
+
+	static Obj yAlias(Self self) {
+		char name[128]; if (!yName(self,name,sizeof(name))) return(0);
+		Obj obj=Dict_sub(_ anchors,name);
+		if (!obj) abortP("unknown alias *%s",name);
+		return keepO(obj);
+		}
+
+	static pointer yFinish(Self self,YamlProp *prop,Obj obj) {
+		if (prop->tag==Tag_Map || prop->tag==Tag_Seq || isa_(obj,Dictionary) || isa_(obj,Array)) {
+			int want=(isa_(obj,Array) ? Tag_Seq : isa_(obj,Char) || isa_JsonNull(obj) ? Tag_Str : Tag_Map);
+			if (prop->tag && prop->tag!=want) abortP("value does not fit its tag !!%s",yamlTags[prop->tag]);
+			}
+		if (prop->anchor[0]) Dict_set(_ anchors,prop->anchor,obj);
+		return(self);
+		}
+
+	static pointer yCount(Self self) {
+		if (++_ nodes>YAML_MAX_NODES) abortP("more than %d nodes",(int)YAML_MAX_NODES);
+		return(self);
+		}
+	static pointer yKeyCount(Self self,const char *key) {
+		_ text+=strlen(key);
+		if (_ text>YAML_MAX_TEXT) abortP("more than %d bytes of keys",(int)YAML_MAX_TEXT);
+		return(self);
+		}
+
+	static Obj yKey(Self self,bool flow,bool *merge) {
+		YamlProp prop={0};
+		while(_ a[_ pos]=='!' || _ a[_ pos]=='&') { if (!yProp(self,&prop)) return(0); yBlanks(self); }
+		int cc=_ a[_ pos]; *merge=0;
+		if (cc=='*') {
+			cleanO Obj obj=yAlias(self); if (!obj) return(0);
+			if (!isa_(obj,Char)) abortP("a key must be a string");
+			if (prop.tag || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
+			return keepO(obj);
+			}
+		if (cc=='[' || cc=='{') abortP("a key must be a string");
+		bool plain=0;
+		if (cc=='\"' || cc=='\'') { if (!yQuotes(self)) return(0); }
+		ei (yPlainStart(self,flow)) { yPlain(self,-1,flow,!flow); plain=1; }
+		else abortP("expected a key");
+		cleanO Obj key=yScalar(self,prop.tag,plain,1); if (!key) return(0);
+		*merge=(plain && !prop.tag && cs_exact(key,"<<") && !hasFlag(PLIST_Strict));
+		if (!yFinish(self,&prop,key)) return(0);
+		return keepO(key);
+		}
+
+	static pointer yAdd(Self self,Dictionary dict,Array merges,Obj key,Obj obj,bool merge) {
+		if (!merge) {
+			if (hasFlag(PLIST_Strict) && Dict_sub(dict,key))
+				abortP("Strict: duplicate key '%.40s'",(char *)key);
+			if (!yKeyCount(self,key)) return(0);
+			Dict_set(dict,key,obj);
+			return(self);
+			}
+		if (isa_(obj,Dictionary)) { Array_add(merges,obj); return(self); }
+		int nel=(isa_(obj,Array) ? Array_count((Array)obj) : 0);
+		if (!nel) abortP("<< needs a mapping or a list of mappings");
+		for(int j=0;j<nel;++j) {
+			Obj sub=Array_sub(obj,j);
+			if (!yCount(self)) return(0);
+			if (!sub || !isa_(sub,Dictionary)) abortP("<< needs a mapping or a list of mappings");
+			Array_add(merges,sub);
+			}
+		return(self);
+		}
+
+	static Obj yMapDone(Self self,Dictionary dict,Array merges) {
+		for(int j=0;j<Array_count(merges);++j) {
+			Dictionary from=Array_sub(merges,j);
+			for(Keyword key=Dictionary_scan(from);key;key=Dictionary_next(key)) {
+				if (!yCount(self)) return(0);
+				if (Dict_sub(dict,key->word)) continue;
+				if (!yKeyCount(self,key->word)) return(0);
+				Dict_set(dict,key->word,key->item);
+				}
+			}
+		if (Dictionary_count(dict)==1 && !hasFlag(PLIST_Strict)) {
+			Keyword key=Dictionary_scan(dict);
+			if (cs_exact("CF$UID", key->word) && isa_(key->item,Huge))
+				return HugeUID_Value(*(Huge)key->item);
+			if (cs_exact("CF$Date",key->word) && isa_(key->item,Char))
+				return yCheck(self,DateString_FromString(0,key->item));
+			if (cs_exact("CF$Data",key->word) && isa_(key->item,Char))
+				return yCheck(self,Data_FromString(0,key->item));
+			}
+		return keepO(dict);
+		}
+
+	static Obj yFlowNode(Self self) ;
+
+	static Obj yFlowPair(Self self) {
+		cleanO Dictionary dict=newO(Dictionary);
+		cleanO Array merges=newO(Array);
+		bool merge; cleanO Obj key=yKey(self,1,&merge); if (!key) return(0);
+		ySkip(self); if (_ a[_ pos]!=':') abortP("expected ':' after the key");
+		++_ pos;
+		cleanO Obj obj=yFlowNode(self); if (!obj) return(0);
+		if (!yAdd(self,dict,merges,key,obj,merge)) return(0);
+		return yMapDone(self,dict,merges);
+		}
+
+	static Obj yFlowArray(Self self) {
+		cleanO Array array=newO(Array);
+		++_ pos;
+		while(1) {
+			ySkip(self); if (yEnd(self)) abortP("no closing ]");
+			if (_ a[_ pos]==']') { ++_ pos; return keepO(array); }
+			if (_ a[_ pos]==',') abortP("unexpected comma");
+			struct YAMLIN_ save=(*self);
+			Obj obj=yFlowNode(self); if (!obj) return(0);
+			ySkip(self);
+			if (_ a[_ pos]==':') {
+				freeO(obj);
+				_ pos=save.pos; _ bol=save.bol; _ lno=save.lno;
+				obj=yFlowPair(self); if (!obj) return(0);
+				ySkip(self);
+				}
+			if (isa_JsonNull(obj)) { Array_add(array,0); freeO(obj); }
+			  else Array_take(array,obj);
+			if (_ a[_ pos]==',') ++_ pos;
+			ei (_ a[_ pos]!=']') abortP("expected ',' or ']'");
+			}
+		}
+
+	static Obj yFlowDict(Self self) {
+		cleanO Dictionary dict=newO(Dictionary);
+		cleanO Array merges=newO(Array);
+		++_ pos;
+		while(1) {
+			ySkip(self); if (yEnd(self)) abortP("no closing }");
+			if (_ a[_ pos]=='}') { ++_ pos; return yMapDone(self,dict,merges); }
+			if (_ a[_ pos]=='?' && isGap(_ a[_ pos+1])) { ++_ pos; ySkip(self); }
+			bool merge; cleanO Obj key=yKey(self,1,&merge); if (!key) return(0);
+			ySkip(self);
+			bool colon=(_ a[_ pos]==':'); if (colon) ++_ pos;
+			cleanO Obj obj=(colon ? yFlowNode(self) : JsonNull_Value()); if (!obj) return(0);
+			if (!yAdd(self,dict,merges,key,obj,merge)) return(0);
+			ySkip(self);
+			if (_ a[_ pos]==',') ++_ pos;
+			ei (_ a[_ pos]!='}') abortP("expected ',' or '}'");
+			}
+		}
+
+	static pointer yDeeper(Self self) {
+		if (++_ iLevel>YAML_MAX_LEVEL) abortP("too many levels(%d)",_ iLevel);
+		return yCount(self);
+		}
+
+	static Obj yFlowNode(Self self) {
+		if (!yDeeper(self)) return(0);
+		YamlProp prop={0}; int cc;
+		while(1) {
+			ySkip(self); if (yEnd(self)) abortP("no closing ] or }");
+			cc=_ a[_ pos]; if (cc!='!' && cc!='&') break;
+			if (!yProp(self,&prop)) return(0);
+			}
+		Obj made=0;
+		if (cc=='*') {
+			if (prop.tag || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
+			made=yAlias(self);
+			}
+		ei (cc=='[') made=yFlowArray(self);
+		ei (cc=='{') made=yFlowDict(self);
+		ei (cc=='\"' || cc=='\'') { if (yQuotes(self)) made=yScalar(self,prop.tag,0,0); }
+		ei (cc==',' || cc==']' || cc=='}' || (cc==':' && !yPlainStart(self,1))) {
+			_ used=0; made=yScalar(self,prop.tag,1,0); }
+		ei (yPlainStart(self,1)) { yPlain(self,-1,1,0); made=yScalar(self,prop.tag,1,0); }
+		else abortP("unexpected character '%c'",cc);
+
+		cleanO Obj obj=made; if (!obj) return(0);
+		if (!yFinish(self,&prop,obj)) return(0);
+		--_ iLevel;
+		return keepO(obj);
+		}
+
+	static bool yIsKey(Self self) {
+		char *str=_ a+_ pos;
+		while(*str=='!' || *str=='&') {
+			while(!isGap(*str)) ++str;
+			while(isBlank(*str)) ++str;
+			}
+		int quote=(*str);
+		if (quote=='\"' || quote=='\'') {
+			for(++str;*str!=quote || (quote=='\'' && str[1]==quote);++str) {
+				if (isEnd(*str)) return(0);
+				if (*str=='\\' && quote=='\"') { ++str; if (isEnd(*str)) return(0); }
+				ei (*str==quote) ++str;
+				}
+			++str;
+			}
+		ei (quote=='*') { while(!isGap(*str) && !isFlow(*str)) ++str; }
+		ei (cc_inString(quote,",[]{}#|>%@`")) return(0);
+		else {
+			for(;!isEnd(*str);++str) {
+				if (*str==':' && isGap(str[1])) return(1);
+				if (*str=='#' && str>_ a && isBlank(str[-1])) return(0);
+				}
+			return(0);
+			}
+		while(isBlank(*str)) ++str;
+		return(*str==':' && isGap(str[1]));
+		}
+
+	static Obj yNode(Self self,int parent,int how) ;
+
+	static int yNext(Self self,int col) {
+		ySkip(self);
+		if (yEnd(self) || yCol(self)<col) return(0);
+		if (_ tabbed) { yamlAbort(self,Char_F("a tab cannot be used to indent")); return(-1); }
+		if (yCol(self)==col) return(1);
+		yamlAbort(self,Char_F("unexpected text '%.20s' (indentation, or ': ' inside a value?)",_ a+_ pos));
+		return(-1);
+		}
+
+	static Obj yBlockArray(Self self) {
+		cleanO Array array=newO(Array);
+		int col=yCol(self);
+		while(1) {
+			++_ pos;
+			Obj obj=yNode(self,col,Node_Compact); if (!obj) return(0);
+			if (isa_JsonNull(obj)) { Array_add(array,0); freeO(obj); }
+			  else Array_take(array,obj);
+			int more=yNext(self,col); if (more<0) return(0);
+			if (!more || _ a[_ pos]!='-' || !isGap(_ a[_ pos+1])) return keepO(array);
+			}
+		}
+
+	static Obj yBlockDict(Self self) {
+		cleanO Dictionary dict=newO(Dictionary);
+		cleanO Array merges=newO(Array);
+		int more,col=yCol(self);
+		do	{
+			Obj made=0; bool merge=0;
+			if (_ a[_ pos]=='?' && isGap(_ a[_ pos+1])) {
+				++_ pos;
+				cleanO Obj key=yNode(self,col,Node_Compact|Node_Key); if (!key) return(0);
+				more=yNext(self,col); if (more<0) return(0);
+				if (more && _ a[_ pos]==':' && isGap(_ a[_ pos+1])) {
+					++_ pos;
+					made=yNode(self,col,Node_Compact|Node_SeqOk);
+					}
+				  else made=JsonNull_Value();
+				cleanO Obj obj=made; if (!obj) return(0);
+				if (!yAdd(self,dict,merges,key,obj,0)) return(0);
+				}
+			  else {
+				if (!yIsKey(self)) abortP("expected 'key: value' but found '%.20s'",_ a+_ pos);
+				cleanO Obj key=yKey(self,0,&merge); if (!key) return(0);
+				yBlanks(self); if (_ a[_ pos]!=':') abortP("expected ':' after the key");
+				++_ pos;
+				cleanO Obj obj=yNode(self,col,Node_SeqOk); if (!obj) return(0);
+				if (!yAdd(self,dict,merges,key,obj,merge)) return(0);
+				}
+			more=yNext(self,col); if (more<0) return(0);
+			} while(more);
+		return yMapDone(self,dict,merges);
+		}
+
+	static Obj yNode(Self self,int parent,int how) {
+		if (!yDeeper(self)) return(0);
+		YamlProp prop={0};
+		int cc,c2,start=_ lno; bool fresh=(how&Node_Compact),key=(how&Node_Key),empty=0;
+		while(1) {
+			ySkip(self); cc=_ a[_ pos]; c2=(cc ? _ a[_ pos+1] : 0);
+			bool dash=(cc=='-' && isGap(c2));
+			if (_ lno!=start) {
+				fresh=1;
+				if (!yEnd(self) && yCol(self)<=parent && !((how&Node_SeqOk) && dash && yCol(self)==parent))
+					empty=1;
+				}
+			if (yEnd(self)) empty=1;
+			if (empty) break;
+			if (_ tabbed && cc!='[' && cc!='{') {
+				int spaces=0; while(_ a[_ bol+spaces]==32) ++spaces;
+				if (spaces<=parent || dash || yIsKey(self)) abortP("a tab cannot be used to indent");
+				}
+			if (cc!='!' && cc!='&') break;
+			if (fresh && yIsKey(self)) break;
+			if (!yProp(self,&prop)) return(0);
+			if (!isGap(_ a[_ pos])) abortP("expected a space after a tag or an anchor");
+			fresh=0; start=_ lno;
+			}
+		Obj made=0;
+		if (empty) {
+			if (key) abortP("expected a key");
+			_ used=0; made=yScalar(self,prop.tag,1,0);
+			}
+		ei (cc=='-' && isGap(c2)) {
+			if (!fresh) abortP("a list cannot start here");
+			made=yBlockArray(self);
+			}
+		ei (fresh && ((cc=='?' && isGap(c2)) || yIsKey(self))) made=yBlockDict(self);
+		ei (cc=='*') {
+			if (prop.tag || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
+			made=yAlias(self);
+			}
+		ei (cc=='[') made=yFlowArray(self);
+		ei (cc=='{') made=yFlowDict(self);
+		ei (cc=='|' || cc=='>')   { if (yBlockText(self,parent)) made=yScalar(self,prop.tag,0,key); }
+		ei (cc=='\"' || cc=='\'') { if (yQuotes(self)) made=yScalar(self,prop.tag,0,key); }
+		ei (yPlainStart(self,0))  { yPlain(self,parent,0,0); made=yScalar(self,prop.tag,1,key); }
+		else abortP("unexpected character '%c'",cc);
+
+		cleanO Obj obj=made; if (!obj) return(0);
+		if (key && !isa_(obj,Char)) abortP("a key must be a string");
+		if (!yFinish(self,&prop,obj)) return(0);
+		--_ iLevel;
+		return keepO(obj);
+		}
+
+	static Obj yDocument(Self self) {
+		bool directive=0; int how=Node_Compact;
+		ySkip(self);
+		while(_ a[_ pos]=='%' && _ pos==_ bol) {
+			if (cs_prefix("%TAG",_ a+_ pos)) abortP("%%TAG is not supported");
+			if (cs_prefix("%YAML",_ a+_ pos) && isBlank(_ a[_ pos+5])) {
+				_ pos+=5; yBlanks(self);
+				if (!cs_prefix("1.",_ a+_ pos)) abortP("only YAML 1.x is supported");
+				}
+			while(!isEnd(_ a[_ pos])) ++_ pos;
+			directive=1; ySkip(self);
+			}
+		if (!_ a[_ pos]) abortP("empty document");
+		if (_ pos==_ bol && yMark(self,_ pos,"---")) { _ pos+=3; how=0; }
+		ei (directive) abortP("expected --- after the %% lines");
+
+		cleanO Obj obj=yNode(self,-1,how); if (!obj) return(0);
+		ySkip(self);
+		if (!yEnd(self)) abortP("unexpected text '%.20s' (indentation, or ': ' inside a value?)",_ a+_ pos);
+		if (hasFlag(PLIST_NoTrailing)) {
+			while(_ a[_ pos] && yEnd(self) && yMark(self,_ pos,"...")) { _ pos+=3; ySkip(self); }
+			if (_ a[_ pos]) abortP("another document, or text after the first one");
+			}
+		return keepO(obj);
+		}
+
+Obj Yaml_FromBlock(int count,pointer block,uhuge flags) {
+	if (!block || count<0) OAbort("Null data!");
+	if ((flags&~PLIST_KNOWN) || (PList_formats(flags) && !(flags&PLIST_Yaml)))
+		OAbort("bad flags 0x%llx for YAML.",flags);
+
+	char *text=block;
+	if (count>=3 && 0==cs_blockCmp(text,BOMx3,3)) { text+=3; count-=3; }
+	while(count>0 && !text[count-1]) --count;
+
+	cleanC Char copy=allocC((size_t)count+1);
+	int nel=0;
+	for(int j=0;j<count;++j) {
+		int cc=(uchar)text[j];
+		if (cc=='\r') { if (j+1<count && text[j+1]=='\n') continue; cc='\n'; }
+		if ((cc<0x20 && cc!='\n' && cc!='\t') || cc==0x7F)
+			OAbort("control character 0x%02x in the YAML text (offset %d).",cc,j);
+		copy[nel++]=cc;
+		}
+	if (uc_faults(copy))     OAbort("Non-UTF8 YAML text.");
+
+	Self self=alocS(sizeat(Self));
+		_ flags=flags;
+		_ a=copy;
+		_ room=2*(size_t)nel+16;
+	cleanC Char scalar=allocC(_ room); _ b=scalar;
+	cleanO Dictionary anchors=newO(Dictionary); _ anchors=anchors;
+
+	cleanO Obj obj=yDocument(self); if (!obj) return(0);
+	PList_set_lastLoadType(PLIST_Yaml);
+	return keepO(obj);
+	}
+
+Obj Yaml_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,Yaml_FromBlock); }
 

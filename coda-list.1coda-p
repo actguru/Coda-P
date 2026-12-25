@@ -1,9 +1,9 @@
-.Dd September 21, 2026
+.Dd December 24, 2026
 .Dt CODA-LIST "" "Coda-P"
 .Os Multiplatform
 .Sh NAME
 .Nm coda-list
-.Nd property list utility (Version 3.1)
+.Nd property list utility (Version 4.3)
 .Sh SYNOPSIS
 .Nm
 .Op option/file ...
@@ -33,6 +33,7 @@ the \fIFORMAT\fR is Coda-C-XML, and the \fIPLIST\fR is an empty Dictionary.
 .Ar file
 \0\0\0Load the specified file, setting: \fIPLIST\fR, \fIFILENAME\fR, and \fIFORMAT\fR.
 Use "-" for <stdin>.
+The format is found from the contents: Coda-C XML, Apple XML, Binary, JSON, YAML, TOML or NeXTSTEP text.
 .Pp
 When the program finishes runing the arguments, a version of the \fIPLIST\fR may be printed.
 .Bl -tag -width "helpxx"
@@ -48,19 +49,38 @@ Display Apple XML at end of arguments (-xhead).
 Display Coda-C XML at end of arguments (-xhead).
 .It Fl dj
 Display JSON at end of arguments (-pretty,-noes).
+.It Fl dy
+Display YAML at end of arguments.
+.It Fl dt
+Display TOML at end of arguments.
+.It Fl dx
+Display NeXTSTEP text at end of arguments.
+.It Fl ds
+Display C source at end of arguments.
 .El
 .Pp
-Note: A PList composed of a single data leaf will write raw data.
+Note: A PList composed of a single data leaf will write raw data, except as C source.
 To change the output encoding part of \fIFORMAT\fR use the following:
 .Bl -tag -width "helpxx"
 .It Fl ec
-Serialize to Coda-C XML format.
+Serialize to Coda-C XML format. It keeps any string exactly, also one that is not UTF-8, which the other formats refuse.
 .It Fl ea
 Serialize to Apple XML format.
 .It Fl eb
 Serialize to Apple Binary format.
 .It Fl ej
 Serialize to JSON format.
+.It Fl ey
+Serialize to YAML format.
+.It Fl et
+Serialize to TOML format. The top of the \fIPLIST\fR must be a dictionary.
+.It Fl ex
+Serialize to NeXTSTEP text, as Xcode writes it. The format has only strings and data, so numbers, dates and booleans load as strings.
+.It Fl es
+Serialize to C source: a function that returns a new copy of the \fIPLIST\fR. It cannot be loaded again.
+"my-set.c" gets the function "my_set_plist".
+.It Fl es:\fINAME\fR
+The same, with NAME for the function.
 .El
 .Pp
 For the following options "-" sets the flag and "+" clears it.
@@ -76,6 +96,8 @@ Add new lines for leafs in XML. (+xml1)
 Unsorted Dictionary keys. (+unsorted)
 .It Fl noes
 Do not escape slashes in JSON. (+noes)
+.It Fl html
+Escape a slash in JSON only after "<". (+html)
 .It Fl strict
 No JSON conversions for <uid>, <date>, & <data>. (+strict, input/output)
 .It Fl nocomp
@@ -105,7 +127,7 @@ Output a newline. (useful when displaying JSON)
 .It Fl i
 Display information: \fIFILENAME\fR, <top object type>, & raw mode.
 .It Fl t
-Test plist for Coda-C XML, Apple XML, Binary, & JSON formats.
+Test plist for all output formats.
 Check compatibility with "-strict -t".
 .It Fl q
 Quit processing arguments. (useful for testing)
@@ -135,6 +157,8 @@ The current list of \fIObjects\fR follows:
 	\fBuid:\fR\fI12345\fR  (CF$UID)
 	\fBdate:\fR\fI1971-12-31T23:23:59Z\fR
 	\fBreal:\fR\fI12.345\fR
+	\fBfloat:\fR\fI12.345\fR  (XML and JSON cannot hold it)
+	\fBint128:\fR\fI67890:12345\fR  (low:high)
 	\fBdata:\fR\fIBASE64.DATA.AAAA\fR
 	\fBdatafile:\fR\fIMyfile.bin\fR  (contents of file as Data)
 	\fBtextfile:\fR\fIMyfile.txt\fR  (contents of file as Char)
@@ -145,86 +169,100 @@ The current list of \fIObjects\fR follows:
 .fi
 .Pp
 .Sh EXAMPLES
-	codalist -c # copyright info
+	coda-list -c # copyright info
 .sp
-	codalist FILE -strict -t # test output format compatibility
+	coda-list FILE -strict -t # test output format compatibility
 .sp
-	codalist FILE -eb -w # convert FILE to Binary format
+	coda-list FILE -eb -w # convert FILE to Binary format
 .sp 0
-	codalist FILE -ej -w # convert FILE to JSON format
+	coda-list FILE -ej -w # convert FILE to JSON format
 .sp 0
-	codalist FILE -ea -w # convert FILE to Apple XML format
+	coda-list FILE -ea -w # convert FILE to Apple XML format
+.sp 0
+	coda-list FILE -ey -w:out.yaml # convert FILE to YAML format
+.sp 0
+	coda-list FILE -es -w:settings.c # make C source with settings_plist()
 .sp
 The program start up with an empty <dict> and a file name of "new.clist". You can build a plist with commands.
 .sp
-	codalist +/key1=real:12.34 +/key2='"Hello world!"' -ej -w # writes "new.clist"
+	coda-list +/key1=real:12.34 +/key2='"Hello world!"' -ej -w # writes "new.clist"
 .sp
-	codalist +/='{key1:12.34,key2:"Hello world!",key3:[[]]}' # or use JSON5 strings.
+	coda-list +/='{key1:12.34,key2:"Hello world!",key3:[[]]}' # or use JSON5 strings.
 .sp
-JSON allows a dictionary to contain null objects, which is kind of odd and not supported all formats.
+JSON allows a dictionary to contain null objects. Apple XML has no null, so it is written as a CF$Null dictionary, or refused with "-strict".
 .sp
-	codalist +/='{key1:null,key2:[null]}' -t # test formats for this
+	coda-list +/='{key1:null,key2:[null]}' -t # test formats for this
 .sp
-Testing    Apple XML: class[Void] is not a supported leaf type.
+Testing   Coda-C XML: *** OK ***
+.sp 0
+Testing    Apple XML: *** OK ***
 .sp 0
 Testing Apple Binary: *** OK ***
 .sp 0
 Testing         JSON: *** OK ***
+.sp 0
+Testing         YAML: *** OK ***
+.sp 0
+Testing         TOML: *** OK ***
+.sp 0
+Testing     NeXTSTEP: *** OK ***
+.sp 0
+Testing     C source: *** OK ***
 .sp
 Note:  Most JSON strings should be single quoted in the shell to prevent alterations/confusion.
 /paths/are/used to access existing items where array must be indexed with an integer or "+" while adding an item.  Oddly because mosts options to programs start with "-" below "+pretty" turns off JSON Pretty mode.
 .sp
-	codalist +/='[[]]' +/0/+=99 +/+=88 -ej +pretty -w:- # ok pretty mode was already off...
+	coda-list +/='[[]]' +/0/+=99 +/+=88 -ej +pretty -w:- # ok pretty mode was already off...
 .sp
 	Produces: [[99],88]    # "-" for an output file goes to <stdout>
 .sp
 The default is that at the end of processing, if the file was not written, you get a terse report of the contents.
 .sp
-	codalist +/='[[]]' +/0/+=99 +/+=88  ## Displays:
+	coda-list +/='[[]]' +/0/+=99 +/+=88  ## Displays:
 .sp 0
 <array[1]>
 .sp 0
-	99
+	<huge>[99]
 .sp 0
-88
+<huge>[88]
 .sp
 Dates are highly formatted.
 .sp
-	codalist +/=date:1971-01-01T00:00:00Z -t # is ok.
+	coda-list +/=date:1971-01-01T00:00:00Z -t # is ok.
 .sp 0
-	codalist +/=date:1971-88-01T00:00:00Z -t # is not.
+	coda-list +/=date:1971-88-01T00:00:00Z -t # is not.
 .sp
-	codalist +/=data:SGVsbG8K -w:- # will write the raw data for single data leaf.
+	coda-list +/=data:SGVsbG8K -w:- # will write the raw data for single data leaf.
 .sp 0
 	Produces: "Hello\\n"
 .sp
 Items from the current plist may be copied.
 .sp
-	codalist +/='{a:1,b:2,c:3}' +/d=:/b # will copy dict key "b" to new key "d"
+	coda-list +/='{a:1,b:2,c:3}' +/d=:/b # will copy dict key "b" to new key "d"
 .sp
 Items from plist files may also be copied.
 .sp
-	codalist +/='{color:green,size:42,"haveit":true}' -w:new.clist # write a temp file
+	coda-list +/='{color:green,size:42,"haveit":true}' -w:new.clist # write a temp file
 .sp 0
-	codalist +/='{color:blue,haveit:false}' +/size=./new.clist:/size -ej -w:-
+	coda-list +/='{color:blue,haveit:false}' +/size=./new.clist:/size -ej -w:-
 .sp 0
 	Produces: {"color":"blue","haveit":false,"size":42}
 .sp
 Or we might want to delete something.
 .sp
-	codalist +/='{color:blue,haveit:false,size:12}' -/haveit -ej -w:-
+	coda-list +/='{color:blue,haveit:false,size:12}' -/haveit -ej -w:-
 .sp 0
 	{"color":"blue","size":12}
 .sp
 In order to add a null value to a dictionary, use "jsonnull".  Note:  Arrays will accept actual "null".
 .sp
-	codalist +/Name=jsonnull -ej -w:- # -> {"Name":null}
+	coda-list +/Name=jsonnull -ej -w:- # -> {"Name":null}
 .sp
-	codalist +/Name=null -ej -w:- # -> {}
+	coda-list +/Name=null -ej -w:- # -> {}
 .sp
 And naturally we can print XML.
 .sp
-	codalist +/='{a:1,b:2.3,c:"Grape"}' -ea -w:-
+	coda-list +/='{a:1,b:2.3,c:"Grape"}' -ea -w:-
 .sp
 <?xml version="1.0" encoding="UTF-8"?>
 .sp 0
@@ -244,5 +282,7 @@ And naturally we can print XML.
 .sp 0
 </plist>
 .sp
+.Sh EXIT STATUS
+0 if every command worked. If one fails, including a write to a full disk, a message is printed, the rest are not run, and the status is not 0.
 .Sh COPYRIGHT
 Copyright (c) 2026  Stephen M. Jones, Affero GPL 3.

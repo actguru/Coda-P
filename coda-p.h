@@ -1,5 +1,5 @@
 #pragma once
-/* www.coda-c.com  coda-p.h  Version 4.1
+/* www.coda-c.com  coda-p.h  Version 4.3
 
 Copyright (C) 2026 Stephen M. Jones
 
@@ -27,11 +27,23 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 
 	typedef unsigned long long uhuge;
 
+	#define $FORMAT34     __attribute__((format (coda_printf, 3, 4)))
+
+	#if __has_attribute(fallthrough)
+		#define $FALLTHRU  __attribute__((fallthrough))
+	#else
+	  	#define $FALLTHRU
+	#endif
+
 enum {
 	PLIST_Coda_C       = 1ULL<< 0,
 	PLIST_Apple        = 1ULL<< 1,
 	PLIST_Binary       = 1ULL<< 2,
 	PLIST_Json         = 1ULL<< 3,
+	PLIST_Yaml         = 1ULL<< 4,
+	PLIST_Toml         = 1ULL<< 5,
+	PLIST_NextStep     = 1ULL<< 6,
+	PLIST_CSource      = 1ULL<< 7,
 	PLIST_FORMATS      = 0xFFFFULL,
 
 	PLIST_Strict       = 1ULL<<16,
@@ -67,6 +79,7 @@ enum {
 	PLIST_ITUNES       = ( PLIST_UnsortedDict | PLIST_AddComputer | PLIST_Amp38 ),
 
 	PLIST_KNOWN        = ( PLIST_Coda_C | PLIST_Apple | PLIST_Binary | PLIST_Json
+	                     | PLIST_Yaml | PLIST_Toml | PLIST_NextStep | PLIST_CSource
 	                     | PLIST_Strict | PLIST_NoTrailing | PLIST_UnsortedDict | JSON_Pretty
 	                     | PLIST_NL4Leafs | PLIST_AddComputer | PLIST_Amp38
 	                     | PLIST_NoEncoding | PLIST_NoDoctype | PLIST_NoPVersion
@@ -171,6 +184,26 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags);
 Obj ABin_toStream(Obj stream,Obj container,uhuge flags);
 Obj Json_FromBlock(int count,pointer block,uhuge flags);
 Obj Json_toStream(Obj stream,Obj container,uhuge flags);
+Obj CSource_toStream(Obj stream,Obj container,char *name,uhuge flags);
+Char CSource_funName(char *file);
+Obj CSource_save(char *file,Obj cntr,char *name,uhuge flags);
+uhuge CodaAny_Detect(int count,pointer block);
+Obj CodaAny_FromBlock(int count,pointer block,uhuge flags);
+Obj CodaAny_Load(char *file,uhuge flags);
+Obj CodaAny_toStream(Obj stream,Obj container,uhuge flags);
+Obj CodaAny_save(char *file,Obj cntr,uhuge flags);
+Obj NextStep_toStream(Obj stream,Obj container,uhuge flags);
+Obj NextStep_save(char *file,Obj cntr,uhuge flags);
+Obj NextStep_FromBlock(int count,pointer block,uhuge flags);
+Obj NextStep_Load(char *file,uhuge flags);
+Obj Toml_toStream(Obj stream,Obj container,uhuge flags);
+Obj Toml_save(char *file,Obj cntr,uhuge flags);
+Obj Toml_FromBlock(int count,pointer block,uhuge flags);
+Obj Toml_Load(char *file,uhuge flags);
+Obj Yaml_toStream(Obj stream,Obj container,uhuge flags);
+Obj Yaml_save(char *file,Obj cntr,uhuge flags);
+Obj Yaml_FromBlock(int count,pointer block,uhuge flags);
+Obj Yaml_Load(char *file,uhuge flags);
 Obj CodaP_saver(char *file,Obj container,uhuge flags,Obj (*toStream)(Obj stream,Obj container,uhuge flags));
 Obj ABin_save(char *file,Obj cntr,uhuge flags);
 Obj PList_save(char *file,Obj cntr,uhuge flags);
@@ -237,6 +270,10 @@ int cc_pos(char c,const char *str);
 int cc_posCap(char c,const char *str);
 int cc_revPos(char c,const char *str);
 int cc_count(char c,char *str);
+double coda_strtod(const char *str,char **end);
+float coda_strtof(const char *str,char **end);
+uhuge coda_strtoull(const char *str,char **end,int base);
+int $FORMAT34 coda_snprintf(char *buf,size_t size,const char *format,...);
 bool cs_prefix(const char *key,const char *str);
 bool cs_prefixCap(const char *key,const char *str);
 void cs_copy(char *dest,const char *sour);
@@ -259,5 +296,11 @@ void cs_trim(char *str);
 huge file_size(char *path);
 huge file_time(char *path);
 int file_typeCode(char *path,bool reportlinks);
-#endif
 
+	#if CODA_C_RAW==1 && (_WIN32 || __APPLE__ || __linux__) /* CODA_C_RAW==2 SUPRESS */
+	#include <stdlib.h>
+	$DEPRECATED double strtod(const char *str,char **end);
+	$DEPRECATED float  strtof(const char *str,char **end);
+	#endif
+
+#endif

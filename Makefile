@@ -1,8 +1,8 @@
 # Apple, Linux, Windows (has install issues) # 09/20/2026
 
-VERSION = 4.1
+VERSION = 4.3
 MAJOR   = 4
-COMPAT  = 4.1
+COMPAT  = 4.3
 
 LIBS = -lcoda-c
 
@@ -39,7 +39,11 @@ default: all
 
 CFILES = coda-p.c
 
+HEADER = coda-p.h
+
 OFILES = $(CFILES:.c=.o)
+
+$(OFILES): $(HEADER)
 
 CFLAGS = $(OSCF) -fPIC -std=gnu17 -g0 -O1 -Wall -Wfatal-errors
 
@@ -50,7 +54,7 @@ ARCHIVE = $(THELIB).$(LIBSUF)
 $(ARCHIVE): $(OFILES)
 ifeq ($(UNAME), Darwin)
 	clang -dynamiclib -compatibility_version $(COMPAT) -current_version $(VERSION) \
-	-install_name $(DESTDIR)$(PREFIX)/lib/$(ARCHIVE) -headerpad_max_install_names \
+	-install_name $(PREFIX)/$(LIB)/$(ARCHIVE) -headerpad_max_install_names \
 	-o $(ARCHIVE) $(OSCF) $(OFILES) $(LIBS)
 	ln -s -f $(ARCHIVE) $(THELIB).dylib
 else
@@ -61,7 +65,7 @@ endif
 
 UTIL = coda-list
 
-$(UTIL): $(ARCHIVE)
+$(UTIL): $(ARCHIVE) coda-list.c $(HEADER)
 	$(CC) $(CFLAGS) coda-list.c -o $(UTIL) -L. $(ARCHIVE) -lm $(LDL) $(LIBS)
 
 MANFILE = coda-list.1coda-p
@@ -74,8 +78,6 @@ clean:
 	rm -f $(UTIL) $(UTIL).o $(UTIL).exe
 
 .PHONY:  all clean install
-
-HEADER = coda-p.h
 
 INSTALL ?= cp -a
 
