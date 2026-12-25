@@ -9,7 +9,7 @@ change how writers format. A flag word of `0` loads any supported format with co
 
 | Bits | Group | Flags |
 |---|---|---|
-| 0-15 | Formats | `PLIST_Coda_C` (bit 0), `PLIST_Apple` (1), `PLIST_Binary` (2), `PLIST_Json` (3). Bits 4-15 are reserved. Mask: `PLIST_FORMATS` |
+| 0-15 | Formats | `PLIST_Coda_C` (bit 0), `PLIST_Apple` (1), `PLIST_Binary` (2), `PLIST_Json` (3), `PLIST_Yaml` (4), `PLIST_Toml` (5), `PLIST_NextStep` (6), `PLIST_CSource` (7). Bits 8-15 are reserved. Mask: `PLIST_FORMATS` |
 | 16-23 | Common | `PLIST_Strict` (16), `PLIST_NoTrailing` (17), `PLIST_UnsortedDict` (18), `JSON_Pretty` (19). Bits 20-23 free |
 | 24-31 | XML options | `PLIST_NL4Leafs` (24), `PLIST_AddComputer` (25), `PLIST_Amp38` (26), `PLIST_NoEncoding` (27), `PLIST_NoDoctype` (28), `PLIST_NoPVersion` (29). Bits 30-31 free |
 | 32-39 | JSON options | `JSON_HTML` (32), `JSON_NoEscapeSlash` (33), `JSON5_NoEscLF` (34). Bits 35-39 free |
@@ -28,16 +28,26 @@ must not silently ignore a flag it does not understand.
   A file in another format is refused. `PList_FromBlock` also checks the root tag (`<plist>` means Apple, `<codalist>` means Coda-C) against the set.
 * **Writers: the format bit chooses the output.** A format-specific writer refuses a different format's bit.
   `CodaP_toStream` and `CodaP_save` use the format bit to pick the writer, and write JSON if none is set.
+* **`PLIST_Yaml`, `PLIST_Toml`, `PLIST_NextStep` and `PLIST_CSource`** (since 4.3) are for the `CodaAny_` functions, which take all format bits in the same two ways. `CodaP_toStream` refuses them, and `CodaP_FromBlock` never reads those formats.
+  `PLIST_CSource` is for saving only. The `Yaml_`, `Toml_`, `NextStep_` and `CSource_` functions take their own bit or none.
 
 ## Common flags
 
 | Flag | Loading | Saving |
 |---|---|---|
-| `PLIST_Strict` | JSON must be RFC 8259: no comments, single quotes, unquoted keys, trailing commas, raw control characters, bad escapes or unpaired surrogates. The special `CF$` encodings are not converted. XML comments are not skipped | JSON refuses `Data`, `DateString`, `HugeUID` and `Set` instead of encoding them. Apple XML refuses `null` and `Set` (it would otherwise write a `Set` as an array and `null` as `{ CF$Null : true }`) |
-| `PLIST_NoTrailing` | Anything but whitespace after the top-level value is an error. By default it is ignored. JSON still allows a trailing comment unless `PLIST_Strict` is also set; XML does not allow one | - |
+| `PLIST_Strict` | JSON must be RFC 8259: no comments, single quotes, unquoted keys, trailing commas, raw control characters, bad escapes or unpaired surrogates. The special `CF$` encodings are not converted. XML refuses duplicate keys | JSON refuses `Data`, `DateString`, `HugeUID` and `Set` instead of encoding them. Apple XML refuses `null` and `Set` (it would otherwise write a `Set` as an array and `null` as `{ CF$Null : true }`) |
+| `PLIST_NoTrailing` | Anything but whitespace after the top-level value is an error. By default it is ignored. In YAML it also refuses a second document. JSON still allows a trailing comment unless `PLIST_Strict` is also set; XML does not allow one | - |
 | `PLIST_Stricter` | `PLIST_Strict \| PLIST_NoTrailing` | Same as `PLIST_Strict` |
 | `PLIST_UnsortedDict` | - | Write dictionary keys in the order they were added. By default keys are sorted with `strcmp` |
 | `JSON_Pretty` | - | Indent JSON |
+
+In the newer formats `PLIST_Strict` means:
+
+| Format | Loading | Saving |
+|---|---|---|
+| YAML | Duplicate keys and unpaired surrogates are errors. `<<` is an ordinary key, and the `CF$` encodings are not converted | `HugeUID` and `Set` are refused |
+| TOML | TOML 1.0 only: no line ends or last comma in `{ }`, no `\e` or `\x`, no times without seconds. Integers must fit in a signed 64-bit number. The `CF$` encodings are not converted | null, `HugeUID`, `Data`, `Set` and integers over 64 bits are refused |
+| NeXTSTEP | Duplicate keys, a missing last `;`, unpaired surrogates and the GNUstep `<*` values are errors. The `CF$` encodings are not converted | null, `HugeUID` and `Set` are refused |
 
 `PLIST_Strict` does not imply `PLIST_NoTrailing`; use `PLIST_Stricter` for both.
 
@@ -48,7 +58,7 @@ must not silently ignore a flag it does not understand.
 | `PLIST_NL4Leafs` | In a dictionary, put each leaf value on its own line below its key. `Data` always does this |
 | `PLIST_AddComputer` | Doctype reads `Apple Computer`, as old iTunes files did |
 | `PLIST_Amp38` | Write `&` as `&#38;` instead of `&amp;` |
-| `PLIST_NoEncoding` | Omit the `<?xml ...?>` declaration |
+| `PLIST_NoEncoding` | Omit the `<?xml ...?>` declaration. Only Apple XML has one, so this does nothing for Coda-C XML |
 | `PLIST_NoDoctype` | Omit the `<!DOCTYPE ...>` line |
 | `PLIST_NoPVersion` | Write `<plist>` instead of `<plist version="1.0">` |
 
@@ -79,6 +89,7 @@ By default the writer stores each distinct string and integer once and refers to
     PLIST_Apple | PLIST_ITUNES         /* iTunes-style XML */
     PLIST_Json | JSON_Pretty           /* readable JSON */
     PLIST_Binary | BINARY_MaxComp      /* smallest bplist */
+    PLIST_Yaml | PLIST_Toml            /* CodaAny_Load: only these two */
 
 ## Checking flags in your own code
 

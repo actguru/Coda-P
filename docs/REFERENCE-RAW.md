@@ -1,6 +1,6 @@
 # Coda-P function reference: CODA_C_RAW names
 
-These names are declared in `coda-p.h` 4.1 only when `CODA_C_RAW` is defined before it is included: they are opt-in. Generated from `entries-raw.txt` by `mangen.py`. Do not edit by hand. The other functions are in [REFERENCE.md](REFERENCE.md).
+These names are declared in `coda-p.h` 4.3 only when `CODA_C_RAW` is defined before it is included: they are opt-in. Generated from `entries-raw.txt` by `mangen.py`. Do not edit by hand. The other functions are in [REFERENCE.md](REFERENCE.md).
 
 ## Characters
 
@@ -187,6 +187,30 @@ Copies `sour`, with its terminating zero, to `dest`. `dest` must have room for i
 
 **Returns.** Nothing.
 
+### `coda_strtod`, `coda_strtof`, `coda_strtoull`, `coda_snprintf`
+
+Convert numbers in the C locale.
+
+```c
+double coda_strtod(const char *str, char **end);
+float coda_strtof(const char *str, char **end);
+uhuge coda_strtoull(const char *str, char **end, int base);
+int coda_snprintf(char *buf, size_t size, const char *format, ...);
+```
+
+These work as strtod(3), strtof(3), strtoull(3) and snprintf(3) do in the C locale: the decimal point is always a period, whatever locale the program has set. A setlocale(3) call in another thread does not affect them.
+
+**Returns.** As the C library functions do. On Windows, `coda_snprintf()` returns a negative number if the text did not fit in `buf`.
+
+**Notes.** When CODA_C_RAW is 1, coda-p.h marks strtod(3) and strtof(3) as deprecated, because they follow the program's locale. Define it as 2 to get these names without that warning.
+
+```c
+char buf[32]; coda_snprintf(buf, sizeof(buf), "%.2f", coda_strtod("3.25", 0));
+printf("%s\n", buf);
+```
+
+See also: [`cs_toInt4`](#cs_toint4-cs_toreal)
+
 ### `cs_toInt4`, `cs_toReal`
 
 Convert text to a number.
@@ -196,7 +220,7 @@ int4 cs_toInt4(const char *string);
 double cs_toReal(const char *string);
 ```
 
-`cs_toInt4()` reads a decimal integer from `string` as strtol(3) does, and `cs_toReal()` reads a floating point number as strtod(3) does. Neither reports an error: text that is not a number gives 0.
+`cs_toInt4()` reads a decimal integer from `string` as strtol(3) does, and `cs_toReal()` reads a floating point number as strtod(3) does in the C locale: the decimal point is always a period, whatever locale the program has set. Neither reports an error: text that is not a number gives 0.
 
 **Returns.** The number.
 
