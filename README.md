@@ -1,6 +1,6 @@
 # Coda-P
 Coda-C Property List Library
-
+[![tests](https://github.com/actguru/Coda-P/actions/workflows/test.yml/badge.svg)](https://github.com/actguru/Coda-P/actions/workflows/test.yml)
 ## ⭐️ The Coda-C Property List Library ⭐️
 
 This library provides a classed system of objects that model the Apple Property List or 'plist'.
