@@ -66,6 +66,7 @@
 - Saving to a `FILE *` that can't be written returns `NULL`. On Windows `fprintf` can report success then, so a failed save in any format but binary could look fine
 - `coda-list` reads `<stdin>` and writes `<stdout>` unchanged. Windows turned each line feed into two bytes, which damaged a binary plist
 - `CSource_funName` takes `\` and `:` in a path as it does `/`
+- `coda-list` takes a path with a drive letter as a value too, as in `+/key=C:/dir/a.plist:/ref`. Only a path that starts with `.` or `/` worked there
 - The tests run there, in an MSYS2 UCRT64 shell, and on GitHub
 
 ### 🟢 Speed, small fixes and docs

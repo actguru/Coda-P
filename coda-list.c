@@ -423,6 +423,13 @@ void abouto() {
 	return(0);
 	}
 
+	static int driveLen(char *str) {
+	#if _WIN32
+		if (cc_isAlpha(*str) && str[1]==':' && str[2] && cc_inString(str[2],"/\\")) return(2);
+	#endif
+		return(0);
+		}
+
 		static Obj getref(char *str,Obj root);
 
 	static Obj makeobject(Self self,char *str) {
@@ -502,10 +509,10 @@ void abouto() {
 			obj=Keyword_Value(temp,ooo);
 			}
 
-		ei (cc_inString(*str,"./")) {
+		ei (cc_inString(*str,"./") || driveLen(str)) {
 			cleanO Char file=Char_Value(str);
-			int pos=cc_pos(':',file); char *cp=0;
-				if (pos!=EOF) { file[pos]=0; cp=file+pos+1; }
+			int skip=driveLen(file),pos=cc_pos(':',file+skip); char *cp=0;
+				if (pos!=EOF) { pos+=skip; file[pos]=0; cp=file+pos+1; }
 			cleanO Obj pl2=CodaAny_Load(file,loadflags(self,file));
 			if (!pl2) Quit_("*** can't load secondary file(%s) [%s].",file,OError());
 			if (!cp) obj=keepO(pl2);
