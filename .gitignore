@@ -57,6 +57,7 @@ dkms.conf
 # Coda-P build output
 /coda-list
 /test/build/
+/examples/build/
 /man/build*/
 
 # Editors and operating systems
