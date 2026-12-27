@@ -18,7 +18,10 @@ static const Row rows[] = {
 	{"<dict/>", "{}"}, {"<array/>", "[]"}, {"<array><integer>1</integer><integer>-2</integer></array>", "[1,-2]"},
 	{"<dict><key>a</key><string>x</string><key>b</key><true/><key>c</key><false/></dict>", "{\"a\":\"x\",\"b\":true,\"c\":false}"},
 	{"<integer>9223372036854775807</integer>", "9223372036854775807"},
-	{"<integer>0x10</integer>", "16"},
+	{"<integer>0x10</integer>", "16"}, {"<integer> - 5 </integer>", "-5"}, {"<integer>+ 5</integer>", "5"},   /* Apple's loader takes these too */
+	{"<integer>+ -5</integer>", "ERR"}, {"<integer>- </integer>", "ERR"}, {"<integer>+ </integer>", "ERR"}, {"<integer>- +5</integer>", "ERR"}, {"<integer>-x</integer>", "ERR"},
+	{"<dict><key>CF$Null</key><true/></dict>", "null"}, {"<dict><key>CF$Null</key><false/></dict>", "{\"CF$Null\":false}"},
+	{"<string>a\r\nb</string>", "\"a\\r\\nb\""},           /* line ends stay as they are, as in Apple's loader */
 	{"<real>1.5</real>", "1.5"}, {"<real>2</real>", "2"},
 	{"<string>a&lt;b&amp;c&gt;&quot;&apos;</string>", "\"a<b&c>\\\"'\""},
 	{"<string>&#65;&#x42;</string>", "\"AB\""},
@@ -78,8 +81,10 @@ TEST(writer_apple_layout) {
 	CHECK(has(d, "<plist version=\"1.0\">"));
 	cleanO Data n = W(o, PLIST_Apple | PLIST_NoDoctype | PLIST_NoEncoding);
 	CHECK(n && !has(n, "<!DOCTYPE") && !has(n, "encoding="));
-	/* keys are sorted unless PLIST_UnsortedDict */
-	CHECK(d && strstr((char *)d, "<key>a</key>") < strstr((char *)d, "<key>b</key>"));
+	/* keys keep their order unless PLIST_SortKeys; t_flags.c checks this for every format */
+	CHECK(d && strstr((char *)d, "<key>b</key>") < strstr((char *)d, "<key>a</key>"));
+	cleanO Data s = W(o, PLIST_Apple | PLIST_SortKeys);
+	CHECK(s && strstr((char *)s, "<key>a</key>") < strstr((char *)s, "<key>b</key>"));
 	cleanO Data it = W(o, PLIST_Apple | PLIST_ITUNES);
 	CHECK(it && has(it, "<plist"));
 	}
@@ -91,6 +96,16 @@ TEST(writer_escapes) {
 	CHECK(!has(d, "<a&b>"));
 	cleanO Obj back = CodaP_FromBlock((int)sizeO(d), d, 0);
 	CHECK(back && !strcmp(J(back), "[\"<a&b>\\u0001\"]"));
+	}
+
+TEST(amp38_in_keys_and_values) {
+	cleanO Obj o = L("{\"a&b\":\"c&d\"}", PLIST_Json);
+	uhuge fmts[] = { PLIST_Apple, PLIST_Coda_C };
+	for (int i = 0; i < 2; ++i) {
+		cleanO Data d = W(o, fmts[i] | PLIST_Amp38);  CHECK(has(d, "<key>a&#38;b</key>"));  CHECK(has(d, "<string>c&#38;d</string>"));  CHECK(!has(d, "&amp;"));
+		cleanO Data e = W(o, fmts[i]);                CHECK(has(e, "<key>a&amp;b</key>"));  CHECK(has(e, "<string>c&amp;d</string>"));
+		cleanO Obj r = CodaP_FromBlock((int)sizeO(d), d, 0);  CHECK_STR(J(r), "{\"a&b\":\"c&d\"}");
+		}
 	}
 
 TEST(encoding_line_only_in_apple_xml) {
@@ -141,6 +156,17 @@ TEST(bad_base64) {
 	}
 
 /* white space is allowed after the name in a tag, and nowhere else */
+TEST(bad_escape_in_a_long_string) {                             /* text over 4,096 bytes has its own buffer: the message read past the small one */
+	static const int len[] = { 10, 4000, 4090, 4096, 5000, 100000, 9000000 };
+	static const char *item[] = { "<plist><string>%s</string></plist>", "<plist><dict><key>%s</key><true/></dict></plist>" };
+	for (int j = 0; j < 7; ++j) for (int k = 0; k < 2; ++k) {
+		int size = len[j] + 100;  char *t = malloc(len[j] + 6), *doc = malloc(size);
+		memset(t, 'x', len[j]); strcpy(t + len[j], "&bad;");  snprintf(doc, size, item[k], t);
+		OErrorSet(NULL);  CHECK(!loads(doc, 0));  CHECK_STR((char *)OError(), "line 1: StringDecode(&bad;   ) error.");
+		free(t); free(doc);
+		}
+	}
+
 TEST(white_space_in_tags) {
 	static const char *good[] = { "<true />", "<true\n\t/>", "<true\r\n/>", "<dict />", "<string >a</string >", "<dict >\n<key >a</key\n><false /></dict >",
 		"<array ><null /></array\t>", "<string> fa lse</string>", "<string>a</string><!-- < x -->", 0 };
@@ -201,14 +227,25 @@ TEST(any_c_string) {
 /* Known limitation, pinned so a change is noticed: the loader wants the declaration exactly as
    <?xml version="1.0" encoding="UTF-8"?>, or with "utf-8".  A declaration without encoding, or with single quotes, is valid XML but is refused.
    If you fix that, flip these two checks. */
-TEST(known_declaration_strictness) {
+TEST(declaration) {
 	CHECK(loads("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plist><dict/></plist>", PLIST_Apple | PLIST_Strict));   /* the case of the name does not matter */
 	CHECK(loads("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<codalist><dict/></codalist>", 0));
 	CHECK(!loads("<?xml version=\"1.0\" encoding=\"utf-7\"?>\n<plist><dict/></plist>", PLIST_Apple));
 	CHECK(!loads("<?xml version=\"1.0\" encoding=\"utf-8\"", PLIST_Apple));
 	CHECK(!loads("<?xml?><plist><dict/></plist>", PLIST_Apple));
-	CHECK(!loads("<?xml version=\"1.0\"?>\n<plist><dict/></plist>", PLIST_Apple));
-	CHECK(!loads("<?xml version='1.0' encoding='UTF-8'?><plist><dict/></plist>", PLIST_Apple));
+	static const struct { const char *head; int ok; } v[] = {
+		{ "version=\"1.0\"", 1 }, { "version='1.0' encoding='UTF-8'", 1 }, { "version='1.0' encoding=\"Utf-8\"  ", 1 }, { " version = '1.0'\n\tencoding = 'UTF-8' ", 1 },
+		{ "version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"", 1 }, { "version='1.0' standalone='no'", 1 },
+		{ "", 0 }, { "encoding='UTF-8'", 0 }, { "version='1.1'", 0 }, { "version=1.0", 0 }, { "version='1.0\"", 0 }, { "version='1.0", 0 }, { "version='1.0'encoding='UTF-8'", 0 },
+		{ "version='1.0' encoding='UTF-16'", 0 }, { "version='1.0' encoding='UTF-8-and-more'", 0 }, { "version='1.0' encoding=''", 0 }, { "version='1.0' standalone='maybe'", 0 },
+		{ "version='1.0' encoding='UtF-8' standalone='yes'", 1 }, { "version='1.0' encoding='UtF'", 0 }, { "version='1.0' encoding='UTF8'", 0 },
+		{ "version='1.0' standalone='YES'", 0 }, { "version='1.0' standalone='No'", 0 }, { "version='1.0' standalone='yesno'", 0 }, { "version='1.0' standalone=''", 0 },
+		{ "version='1.0' standalone='no' encoding='UTF-8'", 0 }, { "version='1.0' version='1.0'", 0 }, { "version='1.0' x='1'", 0 }, { "version", 0 }, { "version=", 0 } };
+	for (unsigned i = 0; i < sizeof v / sizeof *v; ++i) for (int k = 0; k < 2; ++k) {
+		char t[200]; snprintf(t, sizeof t, "<?xml %s?>\n<%s><dict/></%s>", v[i].head, k ? "codalist" : "plist", k ? "codalist" : "plist");
+		CHECK(loads(t, PLIST_Strict) == v[i].ok);
+		}
+	CHECK(!loads("<?xmlversion='1.0'?><plist><dict/></plist>", 0));
 	CHECK(loads("<plist><dict/></plist>", PLIST_Apple));        /* no declaration at all is fine */
 	}
 
@@ -219,14 +256,16 @@ int main(void) {
 	RUN(strict_and_trailing);
 	RUN(writer_apple_layout);
 	RUN(writer_escapes);
+	RUN(amp38_in_keys_and_values);
 	RUN(encoding_line_only_in_apple_xml);
 	RUN(keyword_null);
 	RUN(hex_integers);
 	RUN(bad_base64);
+	RUN(bad_escape_in_a_long_string);
 	RUN(white_space_in_tags);
 	RUN(root_tag);
 	RUN(duplicate_keys);
 	RUN(any_c_string);
-	RUN(known_declaration_strictness);
+	RUN(declaration);
 	SUMMARY();
 	}

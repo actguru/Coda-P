@@ -31,15 +31,16 @@ static Obj gen(int depth,int utf){
 	case 6: return Char_Value(rstr(utf));
 	case 7: case 8: { Array a=newO(Array); int n=rnd()%6; while(n--) Array_takeObject(a,gen(depth+1,utf)); return a; }
 	default: { Dictionary d=newO(Dictionary); int n=rnd()%6; while(n--){ char *k=strdup(rstr(utf)); if(!*k) { free(k); continue; } Dictionary_takeKey(d,k,gen(depth+1,utf)); free(k); } return d; } } }
+enum { WHYSIZE=300 };                                            /* the size of every why buffer */
 static int same(Obj a,Obj b,char *why){
 	if(t_isa(a,Dictionary)){ if(!t_isa(b,Dictionary)){ strcpy(why,"dict vs other"); return 0; }
-		int n=Dictionary_count(a); if(n!=Dictionary_count(b)){ sprintf(why,"dict count %d vs %d",n,Dictionary_count(b)); return 0; }
-		cleanC Pointer v=Dictionary_AllKeysC(a); char **kv=(char**)v; for(int j=0;j<n;++j){ Obj x=Dictionary_subKey(a,kv[j]),y=Dictionary_subKey(b,kv[j]); if(!y){ sprintf(why,"key missing [%.30s]",kv[j]); return 0; } if(!same(x,y,why)) return 0; } return 1; }
+		int n=Dictionary_count(a); if(n!=Dictionary_count(b)){ snprintf(why,WHYSIZE,"dict count %d vs %d",n,Dictionary_count(b)); return 0; }
+		cleanC Pointer v=Dictionary_AllKeysC(a); char **kv=(char**)v; for(int j=0;j<n;++j){ Obj x=Dictionary_subKey(a,kv[j]),y=Dictionary_subKey(b,kv[j]); if(!y){ snprintf(why,WHYSIZE,"key missing [%.30s]",kv[j]); return 0; } if(!same(x,y,why)) return 0; } return 1; }
 	if(t_isa(a,Array)){ if(!t_isa(b,Array)){ strcpy(why,"array vs other"); return 0; } int n=Array_count(a); if(n!=Array_count(b)){ strcpy(why,"array count"); return 0; } for(int j=0;j<n;++j) if(!same(Array_subInt(a,j),Array_subInt(b,j),why)) return 0; return 1; }
-	if(t_isa(a,DateString)){ if(!t_isa(b,DateString)&&!t_isa(b,Char)){ strcpy(why,"date vs other"); return 0; } if(strcmp((char*)a,(char*)b)){ sprintf(why,"date %s vs %s",(char*)a,(char*)b); return 0; } return 1; }
-	if(t_isa(a,Char)){ if(!t_isa(b,Char)){ strcpy(why,"string vs other"); return 0; } if(strcmp((char*)a,(char*)b)){ sprintf(why,"string differs [%.40s] vs [%.40s]",(char*)a,(char*)b); return 0; } return 1; }
-	if(t_isa(a,Huge)){ if(!t_isa(b,Huge)){ sprintf(why,"huge vs other (%lld)",(long long)*(Huge)a); return 0; } if(*(Huge)a!=*(Huge)b){ sprintf(why,"huge %lld vs %lld",(long long)*(Huge)a,(long long)*(Huge)b); return 0; } return 1; }
-	if(t_isa(a,Real)){ if(!t_isa(b,Real)){ sprintf(why,"real vs other (%.17g)",*(double*)a); return 0; } double x=*(double*)a,y=*(double*)b; if(memcmp(&x,&y,8)){ sprintf(why,"real %.17g vs %.17g",x,y); return 0; } return 1; }
+	if(t_isa(a,DateString)){ if(!t_isa(b,DateString)&&!t_isa(b,Char)){ strcpy(why,"date vs other"); return 0; } if(strcmp((char*)a,(char*)b)){ snprintf(why,WHYSIZE,"date %s vs %s",(char*)a,(char*)b); return 0; } return 1; }
+	if(t_isa(a,Char)){ if(!t_isa(b,Char)){ strcpy(why,"string vs other"); return 0; } if(strcmp((char*)a,(char*)b)){ snprintf(why,WHYSIZE,"string differs [%.40s] vs [%.40s]",(char*)a,(char*)b); return 0; } return 1; }
+	if(t_isa(a,Huge)){ if(!t_isa(b,Huge)){ snprintf(why,WHYSIZE,"huge vs other (%lld)",(long long)*(Huge)a); return 0; } if(*(Huge)a!=*(Huge)b){ snprintf(why,WHYSIZE,"huge %lld vs %lld",(long long)*(Huge)a,(long long)*(Huge)b); return 0; } return 1; }
+	if(t_isa(a,Real)){ if(!t_isa(b,Real)){ snprintf(why,WHYSIZE,"real vs other (%.17g)",*(double*)a); return 0; } double x=*(double*)a,y=*(double*)b; if(memcmp(&x,&y,8)){ snprintf(why,WHYSIZE,"real %.17g vs %.17g",x,y); return 0; } return 1; }
 	if(t_isa(a,Bool)){ if(!t_isa(b,Bool)||*(Bool)a!=*(Bool)b){ strcpy(why,"bool"); return 0; } return 1; }
 	if(t_isa(a,Data)){ if(!t_isa(b,Data)){ strcpy(why,"data vs other"); return 0; } if(Data_count(a)!=Data_count(b)||memcmp(a,b,Data_count(a))){ strcpy(why,"data bytes"); return 0; } return 1; }
 	strcpy(why,"unknown leaf"); return 0; }
@@ -54,7 +55,7 @@ static int run(const char *name, huge fmt, int n, int exact) {
 		if (!d) { if (!(fmt & PLIST_Json)) { ++bad; printf("  [%s] case %d: write failed: %.100s\n", name, i, OError() ? (char *)OError() : ""); } freeO(g); continue; }
 		Obj r = CodaP_FromBlock((int)sizeO(d), d, fmt & PLIST_FORMATS);
 		if (!r) { ++bad; printf("  [%s] case %d: reload failed: %.100s\n", name, i, OError() ? (char *)OError() : ""); freeO(d); freeO(g); continue; }
-		char why[300] = "";
+		char why[WHYSIZE] = "";
 		if (exact && !same(g, r, why)) { ++bad; printf("  [%s] case %d: differs: %s\n", name, i, why); }
 		Data d2 = wr(r, fmt);
 		if (!exact && d2) {                                     /* lossy format: the first reload may change values, so compare the next pair */
@@ -77,8 +78,24 @@ TEST(binary_max_compression) { CHECK(run("Binary MaxComp", PLIST_Binary | BINARY
 TEST(json) { CHECK(run("JSON", PLIST_Json, 1500, 0) == 0); }
 TEST(json_pretty) { CHECK(run("JSON pretty", PLIST_Json | JSON_Pretty, 500, 0) == 0); }
 TEST(xml_chunked) { CHECK(run("XML chunk 40", PLIST_Apple | PList_chunk_set(40), 500, 1) == 0); }
+TEST(cf_keys_with_ordinary_text) {                               /* a dictionary that only looks like a date or data is kept, and does not spoil the file */
+	static const char *text[] = { "{\"CF$Date\":\"tomorrow\"}", "{\"CF$Date\":\"\"}", "{\"CF$Date\":5}", "{\"CF$Data\":\"hello!\"}", "{\"CF$Data\":[]}", "{\"CF$UID\":\"x\"}", "{\"CF$Null\":\"x\"}" };
+	static const uhuge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json, PLIST_Yaml, PLIST_Toml, PLIST_NextStep };
+	for (int i = 0; i < 7; ++i) for (int f = 0; f < 7; ++f) {
+		char t[80], want[80]; snprintf(t, sizeof t, "{\"a\":[%s],\"b\":%s}", text[i], text[i]);
+		snprintf(want, sizeof want, "%s", t);
+		if (fmts[f] == PLIST_NextStep && i == 2) snprintf(want, sizeof want, "{\"a\":[{\"CF$Date\":\"5\"}],\"b\":{\"CF$Date\":\"5\"}}");   /* every word there is a string */
+		cleanO Obj o = L(t, PLIST_Json);  CHECK(o);  CHECK(!OError());
+		cleanO FileMem fm = FileMem_Open(NULL);  CHECK(CodaAny_toStream(fm, o, fmts[f] | PLIST_ObjectStream));
+		cleanO Data d = FileMem_ToData(fm);
+		cleanO Obj r = CodaAny_FromBlock((int)sizeO(d), d, fmts[f]);  CHECK(r);
+		CHECK_STR(J(r), want);
+		}
+	}
+
 int main(void) {
 	RUN(apple_xml); RUN(coda_c_xml); RUN(binary); RUN(binary_no_compression); RUN(binary_max_compression);
 	RUN(json); RUN(json_pretty); RUN(xml_chunked);
+	RUN(cf_keys_with_ordinary_text);
 	SUMMARY();
 	}

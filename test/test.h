@@ -18,6 +18,10 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+	#include <fcntl.h>
+	#include <io.h>
+#endif
 
 static int t_checks, t_failed, t_tests, t_tests_failed, t_cur_failed;
 static const char *t_cur;
@@ -44,6 +48,16 @@ static void t_result(const char *file, int failed, const char *detail) {
 	t_result(__FILE__, t_failed != 0, d_); return t_failed ? 1 : 0; } while (0)
 
 /* ---- helpers ---- */
+/* Makes an empty file with a new name, codap_ and six letters or digits, and puts its path in path.  False, and a failed check, if it can't. */
+static int t_temp(char *path, int size) {
+	const char *dir = "/tmp"; int fd;
+#ifdef _WIN32
+	dir = getenv("TEMP"); if (!dir) dir = ".";
+#endif
+	snprintf(path, size, "%s/codap_XXXXXX", dir);
+	fd = mkstemp(path);  CHECK(fd >= 0);  if (fd < 0) return 0;
+	close(fd); return 1;
+}
 /* Load text with the sniffing loader. */
 static Obj L(const char *text, huge flags) { return CodaP_FromBlock((int)strlen(text), (pointer)text, flags); }
 /* True if text loads with these flags (the object is freed). */
@@ -64,15 +78,17 @@ static Data W(Obj obj, huge flags) {
 	return FileMem_ToData(fm);
 }
 /* Compact JSON text of obj in a static buffer, "(fail: message)" if it cannot be written. */
-static const char *J(Obj obj) {
+static const char *JF(Obj obj, huge flags) {
 	static char buf[4096];
-	cleanO Data d = W(obj, PLIST_Json);
+	cleanO Data d = W(obj, PLIST_Json | flags);
 	if (!d) { snprintf(buf, sizeof buf, "(fail: %s)", OError() ? (char *)OError() : "?"); return buf; }
 	int n = (int)sizeO(d); if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
 	memcpy(buf, d, n); buf[n] = 0;
 	while (n > 0 && (buf[n-1] == '\n' || buf[n-1] == ' ')) buf[--n] = 0;
 	return buf;
 }
+static const char *J(Obj obj) { return JF(obj, 0); }                /* keys in the dictionary's own order */
+static const char *JS(Obj obj) { return JF(obj, PLIST_SortKeys); }   /* sorted, to compare without the order; the same buffer as J() */
 /* Load JSON text and return it written back as compact JSON, or "ERR" if it does not load. */
 static const char *JJ(const char *text, huge flags) {
 	static char buf[4096];

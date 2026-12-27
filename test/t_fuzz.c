@@ -23,6 +23,7 @@ static const struct { huge fmt; const char *text; } texts[] = {
 	{ PLIST_Toml, "# comment\na = 1_000\nb.c.\"d e\" = 0xFF\n[t.u]\nx = 1979-05-27T07:32:00Z\ny = [1.5, -inf, 'lit', \"\\u00e9\\n\", { p = 1, q.r = true }, ]\n"
 		"[[arr]]\ns = \"\"\"\nmany \\\n   lines\"\"\"\n[[arr]]\ns = '''raw '' text'''\n[arr.sub]\nk = 0b101\n" },
 	{ PLIST_NextStep, "// !$*UTF8*$!\n{ /* c */ a = b; \"c d\" = (1, \"x\\n\\U00e9\\101\", <0102 0a0b>, ); e = { f = path/to.c; }; 'g' = \"\"; }\n" },
+	{ PLIST_INI, "; comment\na = \"b c\"\nzip=01234\n[s.t] # x\nn = -1.5e3\non = True\np = C:\\dir\\f\n[u]\n[s.t]\nn = 18446744073709551615\n" },
 	};
 
 static Data W2(Obj o, huge f) {
@@ -44,7 +45,8 @@ int main(int argc, char **argv) {
 	for (int t = 0; t < NT; ++t) corpus[nc++] = Data_NewBlock(0, (int)strlen(texts[t].text), (pointer)texts[t].text);
 	huge flagpool[] = { 0, PLIST_Strict, PLIST_Stricter, PLIST_NoTrailing, PLIST_Json, PLIST_Apple, PLIST_Binary, PLIST_Coda_C,
 		PLIST_Apple | PLIST_Coda_C, PLIST_Binary | PLIST_Json, PLIST_Json | PLIST_Strict,
-		PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_Yaml | PLIST_Strict, PLIST_Yaml | PLIST_NoTrailing, PLIST_Yaml | PLIST_Json, PLIST_Toml | PLIST_NextStep };
+		PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_Yaml | PLIST_Strict, PLIST_Yaml | PLIST_NoTrailing, PLIST_Yaml | PLIST_Json, PLIST_Toml | PLIST_NextStep,
+		PLIST_INI, PLIST_INI | INI_Typed, PLIST_INI | INI_Typed | PLIST_Strict };
 	clock_t t0 = clock(); long loads = 0, ok = 0, bad = 0;
 	while ((double)(clock() - t0) / CLOCKS_PER_SEC < secs) {
 		Data base = corpus[rnd() % nc]; int n = (int)sizeO(base);

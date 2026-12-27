@@ -24,6 +24,7 @@ static const Row rows[] = {
 	{"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><string>a</string></plist>", A, "\"a\""}, {" <!-- c --><plist version=\"1.0\"><true/></plist>", A, 0}, {"<codalist>", A, "ERR"}, {"<a", A, "ERR"},
 	/* YAML */
 	{"a: 1", Y, "{\"a\":1}"}, {"a:\n  b: 2", Y, "{\"a\":{\"b\":2}}"}, {"\"a = b\": 1", Y, "{\"a = b\":1}"}, {"a: x = y", Y, "{\"a\":\"x = y\"}"}, {"a: http://x/?y=z", Y, "{\"a\":\"http:\\/\\/x\\/?y=z\"}"}, {"a b: c; d", Y, "{\"a b\":\"c; d\"}"},
+	{"don't: 1", Y, "{\"don't\":1}"}, {"5\" disk: it's old", Y, "{\"5\\\" disk\":\"it's old\"}"}, {"'a: b': 1", Y, "{\"a: b\":1}"},
 	{"- 1\n- 2", Y, "[1,2]"}, {"-\n  1", Y, "[1]"}, {"---\n{a: b}", Y, "{\"a\":\"b\"}"}, {"--- 5", Y, "5"}, {"%YAML 1.2\n---\na", Y, "\"a\""}, {"# c\na: 1", Y, "{\"a\":1}"}, {"# c\n{a: b}", Y, "{\"a\":\"b\"}"}, {"# c\n[a, b]", Y, "[\"a\",\"b\"]"},
 	{"&x a: *x", Y, 0}, {"!!str 5", Y, "\"5\""}, {"|\n a\n", Y, "\"a\\n\""}, {"? a\n: b", Y, "{\"a\":\"b\"}"}, {"<<: {a: 1}", Y, "{\"a\":1}"}, {"a:\r\n  - b\r\n", Y, "{\"a\":[\"b\"]}"}, {"# c\nhello", Y, "\"hello\""},
 	/* TOML */
@@ -88,7 +89,7 @@ TEST(format_flags) {
 
 TEST(saving) {
 	cleanO Obj o = L("{\"a\":1}", 0);
-	char path[] = "/tmp/t_det_XXXXXX"; int fd = mkstemp(path); if (fd < 0) return; close(fd);
+	char path[300]; if (!t_temp(path, sizeof path)) return;
 	static const uhuge fmts[] = {PLIST_Coda_C, PLIST_Apple, PLIST_Binary, PLIST_Json, PLIST_Yaml, PLIST_Toml, PLIST_NextStep};
 	for (unsigned k = 0; k < sizeof fmts / sizeof *fmts; ++k) {
 		CHECK(CodaAny_save(path, o, fmts[k])); cleanO Obj b = CodaAny_Load(path, 0); CHECK(b); CHECK(PList_lastLoadType() == (huge)fmts[k]);
@@ -98,7 +99,7 @@ TEST(saving) {
 	CHECK(!CodaAny_save(path, o, Y | T)); CHECK(!CodaAny_save(path, o, Y | J_));
 	CHECK(!CodaP_save(path, o, Y)); CHECK(OError() && strstr(OError(), "bad flags"));   /* the older function refuses the new flags, and does not write JSON */
 	/* C source is only saved; its function is named after the file */
-	CHECK(CodaAny_save(path, o, PLIST_CSource)); cleanO Data c = Data_FromFile(path); char want[64]; snprintf(want, sizeof want, "Obj %s_plist(void) {\n", path + 5); CHECK(c && has(c, want));
+	CHECK(CodaAny_save(path, o, PLIST_CSource)); cleanO Data c = Data_FromFile(path); char want[64]; snprintf(want, sizeof want, "Obj %s_plist(void) {\n", strrchr(path, '/') + 1); CHECK(c && has(c, want));
 	CHECK(!CodaAny_save(path, o, PLIST_CSource | PLIST_Json)); CHECK(!CodaP_save(path, o, PLIST_CSource));
 	cleanO FileMem fm = FileMem_Open(NULL); CHECK(CodaAny_toStream(fm, o, PLIST_CSource | PLIST_ObjectStream)); cleanO Data m = FileMem_ToData(fm); CHECK(has(m, "Obj new_plist(void) {\n"));
 	CHECK(refused("{}", PLIST_CSource, "can only be saved")); cleanO Obj j = F("{}", PLIST_CSource | PLIST_Json); CHECK(j); CHECK(refused("a: 1", PLIST_CSource | PLIST_Json, "YAML was not allowed"));

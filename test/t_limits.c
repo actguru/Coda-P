@@ -37,10 +37,30 @@ TEST(output_size_limit) {                                        /* one object, 
 	free(s);
 	}
 
+TEST(small_plist_with_huge_output) {                             /* 30,000 uses of one 1 MB string: 30 GB as text.  It must stop at 16 MiB, not build it all */
+	char path[300]; if (!t_temp(path, sizeof path)) return;
+	char *s = malloc(1 << 20); memset(s, 'x', (1 << 20) - 1); s[(1 << 20) - 1] = 0;
+	cleanO Char c = Char_Value(s);  free(s);
+	cleanO Array a = newO(Array);
+	for (int i = 0; i < 30000; ++i) Array_addObject(a, c);
+	uhuge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Json, PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_CSource, PLIST_Binary | BINARY_NoComp };
+	cleanO Dictionary d = newO(Dictionary);  Dict_set(d, "a", a);   /* TOML needs a table at the top */
+	for (int f = 0; f < 8; ++f) {
+		OErrorSet(NULL);
+		CHECK(!CodaAny_save(path, d, fmts[f]));
+		CHECK(OError() && strstr(OError(), "over the limit"));
+		cleanO FileMem fm = FileMem_Open(NULL);  OErrorSet(NULL);
+		CHECK(!CodaAny_toStream(fm, d, fmts[f] | PLIST_ObjectStream));
+		CHECK(OError() && strstr(OError(), "over the limit"));
+		CHECK(obj_(oTell, fm) <= 0xFFFFFF);
+		cleanO Data t = FileMem_ToData(fm);  CHECK(!t);          /* what was written before the error is not the plist */
+		}
+	unlink(path);
+	}
+
 TEST(file_size_limit) {
 	enum { MB = 1 << 20 };
-	char path[] = "/tmp/codap_big_XXXXXX";
-	int fd = mkstemp(path); CHECK(fd >= 0); if (fd < 0) return; close(fd);
+	char path[300]; if (!t_temp(path, sizeof path)) return;
 	FILE *f = fopen(path, "wb"); char *blk = malloc(MB); memset(blk, ' ', MB); memcpy(blk, "[1]", 3);
 	for (int i = 0; i < 17; ++i) fwrite(blk, 1, MB, f);
 	fclose(f);
@@ -106,6 +126,51 @@ TEST(binary_loader_node_limit) {                                 /* the top arra
 	cleanO Obj r = ABin_FromBlock((int)sizeO(under), under, PLIST_Binary);  CHECK(r && Array_count(r) == PLIST_MAX_NODES - 1);
 	cleanO Data over = chain(1, PLIST_MAX_NODES, "\x09", 1);      CHECK(refused_for(over, "nodes"));
 	cleanO Data copies = chain(9, 120000, "\x09", 1);             CHECK(refused_for(copies, "nodes"));  /* 1 MB; each level doubles the copies */
+	}
+
+static char *repeated(const char *head, const char *item, int n, const char *tail) {   /* head, item n times, tail */
+	size_t h = strlen(head), m = strlen(item), t = strlen(tail);
+	char *d = malloc(h + m * n + t + 1), *p = d;
+	memcpy(p, head, h); p += h;
+	for (int i = 0; i < n; ++i, p += m) memcpy(p, item, m);
+	strcpy(p, tail);
+	return d;
+	}
+
+static int count_loaded(const void *d, size_t size, const char *why) {   /* items in the top array, or -1 if refused with this message */
+	OErrorSet(NULL);
+	cleanO Obj r = CodaP_FromBlock((int)size, (pointer)d, 0);
+	if (r) return Array_count(r);
+	return OError() && strstr(OError(), why) ? -1 : -2;
+	}
+
+TEST(text_loader_node_limit) {                                   /* JSON and XML: the top array is a node too, and so is every value in a dictionary */
+	enum { MAX = PLIST_MAX_NODES };
+	static const char *xml = "<plist><array>", *end = "</array></plist>";
+	static const struct { int xml; const char *item; int nodes; } v[] = {
+		{ 0, "1,", 1 }, { 0, "[],", 1 }, { 0, "{a:1},", 2 }, { 1, "<true/>", 1 }, { 1, "<dict><key>a</key><true/></dict>", 2 },
+		{ 0, "{CF$UID:1},", 1 }, { 1, "<dict><key>CF$Null</key><true/></dict>", 1 } };   /* one value written as a dictionary counts once, as when it is saved */
+	for (unsigned i = 0; i < sizeof(v)/sizeof(*v); ++i) {
+		int n = (MAX - 1) / v[i].nodes;
+		const char *head = v[i].xml ? xml : "[", *tail = v[i].xml ? end : "]";
+		char *under = repeated(head, v[i].item, n, tail);      CHECK(count_loaded(under, strlen(under), "") == n);            free(under);
+		char *over = repeated(head, v[i].item, n + 1, tail);   CHECK(count_loaded(over, strlen(over), "nodes") == -1);       free(over);
+		}
+	char *commas = repeated("[", ",", 3 * MAX, "1]");          CHECK(count_loaded(commas, strlen(commas), "") == 1);  free(commas);   /* only values count */
+	}
+
+TEST(largest_plist_that_saves_also_loads) {
+	static const struct { bool uid; uhuge fmt; } v[] = { { 0, PLIST_Json }, { 0, PLIST_Apple }, { 0, PLIST_Coda_C }, { 1, PLIST_Json } };
+	enum { N = PLIST_MAX_NODES - 1 };                              /* and the array itself.  A million UIDs are over 16 MiB as XML */
+	for (int k = 0; k < 4; ++k) {
+		cleanO Array a = newO(Array);
+		while (Array_count(a) < N) {                             /* a new value every 50,000 items keeps its reference count low */
+			cleanO Obj o = v[k].uid ? (Obj)HugeUID_Value(1) : (Obj)Bool_Value(1);
+			for (int i = 0; i < 50000 && Array_count(a) < N; ++i) Array_addObject(a, o);
+			}
+		cleanO Data d = W(a, v[k].fmt);  CHECK(d);
+		CHECK(d && count_loaded(d, sizeO(d), "") == N);
+		}
 	}
 
 TEST(binary_loader_text_limit) {                                 /* one string or data object, referred to many times, is copied each time */
@@ -248,6 +313,46 @@ TEST(wide_integers) {                                            /* 128-bit inte
 		}
 	}
 
+static Obj nested(int n, int dict, Obj inner) {                  /* n containers inside each other, around inner (or nothing) */
+	for (int i = 0; i < n; ++i) {
+		Obj o = dict ? (Obj)newO(Dictionary) : (Obj)newO(Array);
+		if (inner) { if (dict) Dictionary_takeKey(o, "k", inner); else Array_takeObject(o, inner); }
+		inner = o;
+		}
+	return inner;
+	}
+
+TEST(depth_that_saves_also_loads) {                              /* the writer and the loader of each format stop at the same depth */
+	static const uhuge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json, PLIST_Yaml, PLIST_Toml, PLIST_NextStep };
+	for (int f = 0; f < 7; ++f) for (int dict = fmts[f] == PLIST_Toml; dict < 2; ++dict) for (int leaf = 0; leaf < 2; ++leaf) for (int n = 95; n < 105; ++n) {
+		cleanO Obj o = nested(n, dict, leaf ? Char_Value("x") : NULL);
+		cleanO FileMem fm = FileMem_Open(NULL);
+		int saved = CodaAny_toStream(fm, o, fmts[f] | PLIST_ObjectStream) != NULL;
+		CHECK(saved == (n + leaf <= MAX_PLEVEL));
+		if (!saved) continue;
+		cleanO Data d = FileMem_ToData(fm);
+		cleanO Obj r = CodaAny_FromBlock((int)sizeO(d), d, fmts[f]);  CHECK(r);
+		}
+	for (int n = 99; n < 102; ++n) {                             /* text one level too deep, not made by a writer */
+		char t[256]; memset(t, '[', n); memset(t + n, ']', n); t[2 * n] = 0;
+		CHECK(loads(t, PLIST_Json) == (n <= MAX_PLEVEL));
+		}
+	}
+
+TEST(smallest_integer) {                                         /* -2^63 fits in 64 bits, so it is one word in every format */
+	static const struct { const char *text; uhuge fmt; } v[] = {
+		{ "[-9223372036854775808]", PLIST_Json }, { "[-0x8000000000000000]", PLIST_Json }, { "[-9223372036854775808]", PLIST_Yaml },
+		{ "<plist><array><integer>-9223372036854775808</integer></array></plist>", PLIST_Apple } };
+	for (int i = 0; i < 4; ++i) {
+		cleanO Array a = (Array)CodaAny_FromBlock((int)strlen(v[i].text), (pointer)v[i].text, v[i].fmt);  CHECK(a);
+		Huge h = a ? (Huge)Array_sub(a, 0) : NULL;
+		CHECK(h && Huge_count(h) == 1 && *h == BIT63);
+		cleanO Data d = a ? W(a, PLIST_Binary) : NULL;  CHECK(has(d, "\x13\x80"));          /* an 8-byte integer */
+		cleanO Array b = d ? (Array)CodaP_FromBlock((int)sizeO(d), d, 0) : NULL;
+		CHECK(b && Huge_count((Huge)Array_sub(b, 0)) == 1 && *(Huge)Array_sub(b, 0) == BIT63);
+		}
+	}
+
 TEST(integer_range) {                                            /* sign and 64-bit magnitude: -(2^64-1) .. 2^64-1, in every format */
 	const char *ok[] = { "[18446744073709551615]", "[-18446744073709551615]", "[9223372036854775808]", "[-9223372036854775809]", "[0]" };
 	huge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json };
@@ -268,13 +373,18 @@ TEST(integer_range) {                                            /* sign and 64-
 int main(void) {
 	RUN(constants);
 	RUN(wide_integers);
+	RUN(depth_that_saves_also_loads);
+	RUN(smallest_integer);
 	RUN(integer_range);
 	RUN(node_limit_on_writers);
 	RUN(output_size_limit);
+	RUN(small_plist_with_huge_output);
 	RUN(file_size_limit);
 	RUN(block_size_is_not_limited_by_the_loader);
 	RUN(shared_dictionary_limit);
 	RUN(binary_loader_node_limit);
+	RUN(text_loader_node_limit);
+	RUN(largest_plist_that_saves_also_loads);
 	RUN(binary_loader_text_limit);
 	RUN(binary_writer_node_limit);
 	RUN(string_and_data_lengths_near_the_limit);

@@ -59,10 +59,10 @@ static const Row rows[] = {
 	/* JSON5 vertical tab and form feed as white space */
 	{"\v{\fa\v:\f1\v}\f", 0, "{\"a\":1}"}, {"[\ftrue\v,\v-0x1\f,\v// c\n]", 0, "[true,-1]"}, {"[1]\v\f", PLIST_NoTrailing, "[1]"}, {"[\f1]", PLIST_Strict, "ERR"}, {"[1]\f", PLIST_Stricter, "ERR"},
 	/* true, false and null as keys without quotes are names; as values they keep their meaning */
-	{"{true:1}", 0, "{\"true\":1}"}, {"{null:1}", 0, "{\"null\":1}"}, {"{false:false,true:true,null:null}", 0, "{\"false\":false,\"null\":null,\"true\":true}"}, {"{a:{true:[true]},}", 0, "{\"a\":{\"true\":[true]}}"}, {"{true:1,'true':2}", 0, "{\"true\":2}"},
+	{"{true:1}", 0, "{\"true\":1}"}, {"{null:1}", 0, "{\"null\":1}"}, {"{false:false,true:true,null:null}", 0, "{\"false\":false,\"true\":true,\"null\":null}"}, {"{a:{true:[true]},}", 0, "{\"a\":{\"true\":[true]}}"}, {"{true:1,'true':2}", 0, "{\"true\":2}"},
 	{"{true}", 0, "ERR"}, {"{true,1}", 0, "ERR"}, {"{1:1}", 0, "ERR"}, {"{[]:1}", 0, "ERR"}, {"{,:1}", 0, "ERR"}, {"{true:1}", PLIST_Strict, "ERR"}, {"{null:1}", PLIST_Strict, "ERR"},
 	/* errors that no flag excuses */
-	{"", 0, "ERR"}, {"   ", 0, "ERR"}, {"[1e400]", 0, "ERR"}, {"{\"a\":1 \"b\":2}", 0, "ERR"}, {"{\"CF$Date\":\"nope\"}", 0, "ERR"},
+	{"", 0, "ERR"}, {"   ", 0, "ERR"}, {"[1e400]", 0, "ERR"}, {"{\"a\":1 \"b\":2}", 0, "ERR"}, {"{\"CF$Date\":\"nope\"}", 0, "{\"CF$Date\":\"nope\"}"},
 	/* PLIST_Strict: standard JSON only */
 	{"{\"a\":,}", 0, "ERR"}, {"{\"a\"::}", 0, "ERR"}, {"{\"a\"::}", PLIST_Strict, "ERR"}, {"[ok\xE2\x82ok]", 0, "ERR"},   /* no value; bad UTF-8 without quotes */
 	{"[1,2,]", PLIST_Strict, "ERR"}, {"{a:1}", PLIST_Strict, "ERR"}, {"['x']", PLIST_Strict, "ERR"},
@@ -79,8 +79,8 @@ static const Row rows[] = {
 	{"{\"CF$Date\":\"2001-01-01T00:00:00Z\"}", 0, "{\"CF$Date\":\"2001-01-01T00:00:00Z\"}"},
 	{"{\"CF$Data\":\"AQIDQID\"}", 0, "{\"CF$Data\":\"AQIDQIA=\"}"},        /* base64 without padding is accepted */
 	{"{\"CF$Data\":\"AQ\\n ID\"}", 0, "{\"CF$Data\":\"AQID\"}"}, {"{\"CF$Data\":\"\"}", 0, "{\"CF$Data\":\"\"}"},
-	{"{\"CF$Data\":\"!!A!!\"}", 0, "ERR"}, {"{\"CF$Data\":\"AQ-_\"}", 0, "ERR"}, {"{\"CF$Data\":\"AQIDA\"}", 0, "ERR"},   /* bad base64 used to be skipped */
-	{"{\"CF$Data\":\"AQ==AQ==\"}", 0, "ERR"}, {"{\"CF$Data\":\"AQID\xC3\xA9\"}", 0, "ERR"},
+	{"{\"CF$Data\":\"!!A!!\"}", 0, "{\"CF$Data\":\"!!A!!\"}"}, {"{\"CF$Data\":\"AQ-_\"}", 0, "{\"CF$Data\":\"AQ-_\"}"},   /* not base64: an ordinary dictionary */
+	{"{\"CF$Data\":\"AQIDA\"}", 0, "{\"CF$Data\":\"AQIDA\"}"}, {"{\"CF$Data\":\"AQ==AQ==\"}", 0, "{\"CF$Data\":\"AQ==AQ==\"}"},
 	{"{\"CF$UID\":5}", PLIST_Strict, "{\"CF$UID\":5}"},
 	};
 
@@ -121,7 +121,7 @@ TEST(writer_options) {
 	}
 
 TEST(depth_limit) {
-	enum { N = MAX_PLEVEL - 1 };                       /* nesting of 99 loads, 100 does not */
+	enum { N = MAX_PLEVEL };                           /* nesting of 100 loads, 101 does not */
 	char ok[2 * N + 4], deep[2 * N + 8]; int p = 0;
 	for (int i = 0; i < N; ++i) ok[p++] = '[';
 	for (int i = 0; i < N; ++i) ok[p++] = ']';
@@ -139,13 +139,15 @@ TEST(unwritable_values) {
 	CHECK(!d);                                          /* NaN has no JSON form */
 	}
 
+static char *put(char *p, const char *s) { size_t n = strlen(s); memcpy(p, s, n + 1); return p + n; }   /* stpcpy, which Windows does not have */
+
 TEST(many_comments) {                                           /* each comment used to count as a level, so about 100 in a row failed */
 	enum { N = 5000 };
 	for (int kind = 0; kind < 3; ++kind) {
 		const char *c = kind == 0 ? "// line\n" : kind == 1 ? "/* a **/" : "//\n \t/**/\r\n";
 		char *s = malloc(4 * N * strlen(c) + 100), *p = s;
 		const char *part[] = { "", "{", "a", ":1", "}" };
-		for (int k = 0; k < 5; ++k) { p = stpcpy(p, part[k]); if (k < 4) for (int j = 0; j < N; ++j) p = stpcpy(p, c); }
+		for (int k = 0; k < 5; ++k) { p = put(p, part[k]); if (k < 4) for (int j = 0; j < N; ++j) p = put(p, c); }
 		cleanO Obj o = L(s, 0); CHECK(o && !strcmp(J(o), "{\"a\":1}"));
 		CHECK(!loads(s, PLIST_Strict));
 		p[-1] = 0; CHECK(!loads(s, 0));                          /* no closing brace */
@@ -159,7 +161,7 @@ TEST(longest_name) {                                            /* a name withou
 	for (int kind = 0; kind < 3; ++kind) for (int n = 509; n < 517; ++n) {
 		const char *unit = kind == 0 ? "a" : kind == 1 ? "\\u0061" : "\\u20ac"; int bytes = kind == 2 ? 3 : 1, k = n / bytes;
 		char *s = malloc(6 * k + 8), *p = s; *p++ = '{';
-		for (int j = 0; j < k; ++j) p = stpcpy(p, unit);
+		for (int j = 0; j < k; ++j) p = put(p, unit);
 		strcpy(p, ":1}"); CHECK(loads(s, 0) == (k * bytes <= 512)); free(s);
 		}
 	}

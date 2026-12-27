@@ -1,5 +1,6 @@
 /* NeXTSTEP / OpenStep plist loader and writer.  Each row: input text, flags, expected compact JSON ("ERR" = must not load).
    Every row that loads is also written as NeXTSTEP text and loaded again, and must give the same text. */
+#define CODA_C_RAW 1
 #include "test.h"
 #include <math.h>
 #include <locale.h>
@@ -27,9 +28,9 @@ typedef struct { const char *in; uhuge fl; const char *want; } Row;
 static const Row rows[] = {
 	{"{ a = 1; b = two; }", 0, "{\"a\":\"1\",\"b\":\"two\"}"}, {"( a, \"b c\", 'd', )", 0, "[\"a\",\"b c\",\"d\"]"}, {"{}", 0, "{}"}, {"()", 0, "[]"}, {"{a={b=(x,{c=d;});};}", 0, "{\"a\":{\"b\":[\"x\",{\"c\":\"d\"}]}}"},
 	{"// c\n/* d\n * e */ { /**/ a /*x*/ = // y\n 1 ; }", 0, "{\"a\":\"1\"}"}, {"\xEF\xBB\xBF" "abc", 0, "\"abc\""}, {"{a = 1}", 0, "{\"a\":\"1\"}"}, {"{a = 1; b}", 0, "ERR"}, {"{a = 1}", PLIST_Strict, "ERR"},
-	{"{ path = /usr/lib; url = http://x.y/z; v = $(X; }", 0, "ERR"}, {"{ path = /usr/lib; url = http://x.y/z; k = $x_1.b-c; }", 0, "{\"k\":\"$x_1.b-c\",\"path\":\"\\/usr\\/lib\",\"url\":\"http:\\/\\/x.y\\/z\"}"},
+	{"{ path = /usr/lib; url = http://x.y/z; v = $(X; }", 0, "ERR"}, {"{ path = /usr/lib; url = http://x.y/z; k = $x_1.b-c; }", 0, "{\"path\":\"\\/usr\\/lib\",\"url\":\"http:\\/\\/x.y\\/z\",\"k\":\"$x_1.b-c\"}"},
 	/* .strings files */
-	{"/* title */\n\"T\" = \"Titre\";\nOK;\n", 0, "{\"OK\":\"OK\",\"T\":\"Titre\"}"}, {"a = b", 0, "{\"a\":\"b\"}"}, {"\"a\" = ", 0, "ERR"},
+	{"/* title */\n\"T\" = \"Titre\";\nOK;\n", 0, "{\"T\":\"Titre\",\"OK\":\"OK\"}"}, {"a = b", 0, "{\"a\":\"b\"}"}, {"\"a\" = ", 0, "ERR"},
 	/* data */
 	{"<0fbd77 1C\n2735AE>", 0, "{\"CF$Data\":\"D713HCc1rg==\"}"}, {"<>", 0, "{\"CF$Data\":\"\"}"}, {"<0f0>", 0, "ERR"}, {"<0 f>", 0, "ERR"}, {"<0g>", 0, "ERR"}, {"<00", 0, "ERR"},
 	/* the format has only strings, so nothing is taken for a number, a Bool or a date */
@@ -104,7 +105,7 @@ TEST(reals) {
 	static const double v[] = {0.1, 1.0, -0.0, 1e20, 1e-320, 5e-324, 1.7976931348623157e308, 123456789012345.67, 1.0 / 3};
 	for (unsigned i = 0; i < sizeof v / sizeof *v; ++i) {
 		cleanO Real r = Real_Value(v[i]); cleanO Data d = YW(r, PLIST_Strict); cleanO Obj b = NextStep_FromBlock((int)sizeO(d), d, 0);
-		double back = b && isa_(b, Char) ? strtod((char *)b, 0) : 7; CHECK(!memcmp(&back, &v[i], sizeof(double)));
+		double back = b && isa_(b, Char) ? coda_strtod((char *)b, 0) : 7; CHECK(!memcmp(&back, &v[i], sizeof(double)));
 		}
 	cleanO Real n = Real_Value(NAN); CHECK(!YW(n, 0));
 	}
@@ -132,7 +133,7 @@ TEST(errors_are_reported) {
 	}
 
 TEST(files) {
-	char path[] = "/tmp/t_next_XXXXXX"; int fd = mkstemp(path); if (fd < 0) return; close(fd);
+	char path[300]; if (!t_temp(path, sizeof path)) return;
 	cleanO Obj o = Y("{ a = (1, 2.5); }", 0); CHECK(NextStep_save(path, o, 0));
 	cleanO Obj b = NextStep_Load(path, 0); CHECK(b); CHECK_STR(b ? J(b) : "", "{\"a\":[\"1\",\"2.5\"]}");
 	unlink(path); CHECK(!NextStep_Load(path, 0));

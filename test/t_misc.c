@@ -2,6 +2,8 @@
 #include "test.h"
 #include <unistd.h>
 #include <locale.h>
+#include <math.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -49,9 +51,47 @@ TEST(filemem) {
 	CHECK(d && sizeO(d) >= 14);
 	}
 
+TEST(filemem_size_limit) {                                       /* it holds as much as fits in one object, and says so when there is more */
+	enum { MAX = 0xFFFFFF };
+	char *s = malloc(MAX); memset(s, 'x', MAX);
+	cleanO FileMem fm = FileMem_Open(NULL);
+	CHECK(obj_(oWrite, fm, s, MAX - 5000) == MAX - 5000);
+	CHECK(obj_(oWrite, fm, s, 5000) == 5000);  CHECK(obj_(oTell, fm) == MAX);
+	{ cleanO Data d = FileMem_ToData(fm);  CHECK(d && sizeO(d) == MAX); }
+	CHECK(obj_(oPutc, fm, 'x') == -1);  CHECK(OError() && strstr(OError(), "over the limit"));  CHECK(obj_(oTell, fm) == MAX);
+	{ OErrorSet(NULL); cleanO Data d = FileMem_ToData(fm);  CHECK(!d);  CHECK(OError() && strstr(OError(), "over the limit")); }
+	cleanO FileMem two = FileMem_Open(NULL);                     /* a write that does not fit fails, and so do the smaller ones after it */
+	CHECK(obj_(oWrite, two, s, 10) == 10);  CHECK(obj_(oWrite, two, s, MAX) == -1);  CHECK(obj_(oPrintf, two, "%d", 1) == -1);
+	free(s);
+	}
+
+TEST(null_block) {
+	uhuge fmts[] = { 0, PLIST_Apple, PLIST_Json, PLIST_Binary };
+	for (int i = 0; i < 4; ++i) for (int n = 0; n < 200; n += 100) {
+		OErrorSet(NULL);  CHECK(!CodaP_FromBlock(n, NULL, fmts[i]));  CHECK(OError() != NULL);
+		OErrorSet(NULL);  CHECK(!CodaAny_FromBlock(n, NULL, fmts[i]));  CHECK(OError() != NULL);
+		}
+	}
+
+TEST(null_object) {                                              /* no writer takes a null pointer, and each one says why */
+	uhuge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json, PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_CSource };
+	for (int i = 0; i < 8; ++i) {
+		cleanO FileMem fm = FileMem_Open(NULL);  OErrorSet(NULL);
+		CHECK(!CodaAny_toStream(fm, NULL, fmts[i] | PLIST_ObjectStream));  CHECK_STR((char *)OError(), "Void container?");
+		CHECK(obj_(oTell, fm) == 0);
+		}
+	}
+
+TEST(json_errors_have_a_line_number) {
+	static const char *bad[] = { "[1,\n:]", "[1,\n99999999999999999999]", "{a:\n-0x80000000000000000000000000000000}", "\nabc", "\nInfinity", "\n-Infinity", "\n:", "[\n\"\\u12\"]", "[1\n" };
+	static const char *strict[] = { "[1,\n]", "[\n,1]", "[1\n2]" };
+	for (int i = 0; i < 9; ++i) { OErrorSet(NULL); CHECK(!loads(bad[i], 0));               CHECK(OError() && strstr(OError(), "line 2: ")); }
+	for (int i = 0; i < 3; ++i) { OErrorSet(NULL); CHECK(!loads(strict[i], PLIST_Strict)); CHECK(OError() && strstr(OError(), "line 2: ")); }
+	char deep[210] = "\n"; memset(deep + 1, '[', 200); CHECK(!loads(deep, 0)); CHECK(OError() && strstr(OError(), "line 2: too many levels"));
+	}
+
 TEST(failed_writes_are_reported) {                               /* a file opened for reading refuses every write; /dev/full (Linux) is a full disk */
-	char path[] = "/tmp/codap_ro_XXXXXX";
-	int fd = mkstemp(path); CHECK(fd >= 0); if (fd < 0) return; close(fd);
+	char path[300]; if (!t_temp(path, sizeof path)) return;
 	const char *names[] = { path, "/dev/full" }, *modes[] = { "rb", "wb" };
 	cleanO Obj o = L("{\"a\":[1,2,{\"CF$Data\":\"QUJD\"}]}", PLIST_Json);  CHECK(o);
 	huge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json, PLIST_Json | JSON_Pretty | JSON5_NoEscLF | PList_chunk_set(4) };
@@ -84,8 +124,7 @@ TEST(array_to_data) {
 	}
 
 TEST(save_and_load_files) {
-	char path[] = "/tmp/codap_test_XXXXXX";
-	int fd = mkstemp(path); CHECK(fd >= 0); if (fd >= 0) close(fd);
+	char path[300]; if (!t_temp(path, sizeof path)) return;
 	cleanO Obj o = L("{\"a\":[1,\"x\"],\"b\":true}", PLIST_Json);
 	huge fmts[] = { PLIST_Apple, PLIST_Coda_C, PLIST_Binary, PLIST_Json };
 	for (unsigned i = 0; i < 4; ++i) {
@@ -123,6 +162,45 @@ TEST(errors_are_reported) {
 	cleanO Obj bad = L("[1,", PLIST_Json);
 	CHECK(!bad);
 	CHECK(OError() != NULL && *(char *)OError());
+	}
+
+/* coda-p.h declares these only with CODA_C_RAW */
+double coda_strtod(const char *str, char **end);
+float coda_strtof(const char *str, char **end);
+int coda_snprintf(char *buf, size_t size, const char *format, ...);
+
+TEST(number_functions) {                                         /* the same text and values on every system: Windows has its own ideas about both */
+	static const struct { const char *format; double value; const char *want; } out[] = {
+		{ "%.17g", 1e20, "1e+20" }, { "%.17g", 1e-7, "9.9999999999999995e-08" }, { "%.3e", 1e5, "1.000e+05" }, { "%.3g", 1e300, "1e+300" }, { "%.2E", 1e-300, "1.00E-300" }, { "%.0e", -1e9, "-1e+09" },
+		{ "%.16e", INFINITY, "inf" }, { "%.8e", -INFINITY, "-inf" }, { "%.17g", NAN, "nan" }, { "%G", INFINITY, "INF" }, { "%.2f", 3.25, "3.25" } };
+	static const struct { const char *text; double value; int used; } in[] = {
+		{ "inf", INFINITY, 3 }, { " -INF ", -INFINITY, 5 }, { "+Infinity", INFINITY, 9 }, { "infinite", INFINITY, 3 }, { "1.5e3x", 1500, 5 }, { "in", 0, 0 }, { "", 0, 0 } };
+	char buf[64], *end;
+	for (unsigned i = 0; i < sizeof out / sizeof *out; ++i) {
+		int n = coda_snprintf(buf, sizeof buf, out[i].format, out[i].value);  CHECK_STR(buf, out[i].want);  CHECK(n == (int)strlen(buf));
+		}
+	CHECK(coda_snprintf(buf, sizeof buf, "%.*g", 3, 1e20) == 5);  CHECK_STR(buf, "1e+20");
+	CHECK(coda_snprintf(buf, sizeof buf, "%.*g", 3, INFINITY) == 3);  CHECK_STR(buf, "inf");
+	CHECK(coda_snprintf(buf, sizeof buf, "%s %d", "1e+020", 7) == 8);  CHECK_STR(buf, "1e+020 7");
+	coda_snprintf(buf, sizeof buf, "%.17g", -NAN);  CHECK(!strcmp(buf, "nan") || !strcmp(buf, "-nan"));     /* Windows: -nan(ind) */
+	for (unsigned i = 0; i < sizeof in / sizeof *in; ++i) {
+		double d = coda_strtod(in[i].text, &end);  CHECK(d == in[i].value);  CHECK(end == in[i].text + in[i].used);
+		float f = coda_strtof(in[i].text, &end);   CHECK(f == (float)in[i].value);  CHECK(end == in[i].text + in[i].used);
+		}
+	double d = coda_strtod("-nan", &end);  CHECK(isnan(d) && !*end);
+	errno = 0;  CHECK(isinf(coda_strtof("1e39", 0)) && errno == ERANGE);     /* too large for a float, not for a double */
+	errno = 0;  CHECK(isinf(coda_strtod("1e309", 0)) && errno == ERANGE);
+	errno = 0;  CHECK(isinf(coda_strtof("inf", 0)) && errno == 0);
+	}
+
+TEST(every_nan_loads_again) {
+	double nans[] = { NAN, -NAN };
+	for (int i = 0; i < 2; ++i) {
+		cleanO Real real = Real_Value(nans[i]);
+		cleanO FileMem fm = FileMem_Open(NULL);  CHECK(PList_toStream(fm, real, PLIST_ObjectStream | PLIST_Coda_C));
+		cleanO Data text = FileMem_ToData(fm);  cleanO Obj back = CodaP_FromBlock((int)sizeO(text), text, PLIST_Coda_C);
+		CHECK(back && isa_(back, Real) && isnan(*(Real)back));
+		}
 	}
 
 TEST(char_split_keeps_long_pieces) {                             /* pieces used to be cut at 4,095 characters */
@@ -203,12 +281,18 @@ int main(void) {
 	RUN(base64_decode);
 	RUN(base64_roundtrip_all_lengths);
 	RUN(filemem);
+	RUN(filemem_size_limit);
+	RUN(null_block);
+	RUN(null_object);
+	RUN(json_errors_have_a_line_number);
 	RUN(failed_writes_are_reported);
 	RUN(late_write_failure_is_reported);
 	RUN(array_to_data);
 	RUN(save_and_load_files);
 	RUN(top_level_null_every_format);
 	RUN(errors_are_reported);
+	RUN(number_functions);
+	RUN(every_nan_loads_again);
 	RUN(char_split_keeps_long_pieces);
 	RUN(numbers_do_not_follow_the_locale);
 	RUN(numbers_while_another_thread_changes_the_locale);

@@ -108,6 +108,38 @@ TEST(binary_options) {
 	CHECK(rn && rx && !strcmp(J(rn), J(rx)));
 	}
 
+static int same_after_maxcomp(Array a, int size) {               /* 1 = written with BINARY_MaxComp it has this size, and loads as it was */
+	cleanO Data d = W(a, PLIST_Binary | BINARY_MaxComp);  if (!d || sizeO(d) != size) { printf("  size %d, not %d\n", d ? (int)sizeO(d) : -1, size); return 0; }
+	cleanO Array r = (Array)LB(d, PLIST_Binary);  if (!r || Array_count(r) != Array_count(a)) return 0;
+	for (int i = 0; i < Array_count(a); ++i) {
+		Obj x = Array_sub(a, i), y = Array_sub(r, i);
+		if (!x != !y && !isa_JsonNull(x ? x : y)) return 0;
+		if (x && isa_(x, Float)) { if (!y || !isa_(y, Real) || *(Real)y != *(Float)x) return 0; continue; }   /* it loads as a Real */
+		if (x && y && (kindO(x) != kindO(y) || sizeO(x) != sizeO(y) || memcmp(x, y, sizeO(x)))) return 0;
+		}
+	return 1;
+	}
+
+TEST(maxcomp_shares_equal_values) {
+	cleanO Array a = newO(Array);
+	unsigned char b[300]; for (int i = 0; i < 300; ++i) b[i] = (unsigned char)i;
+	for (int k = 0; k < 3; ++k) {                                /* everything three times */
+		Array_takeObject(a, Real_Value(1.5));  Array_takeObject(a, Real_Value(-1.5));  Array_takeObject(a, Float_Value(1.5f));
+		Array_takeObject(a, Bool_Value(1));    Array_takeObject(a, Bool_Value(0));     Array_addObject(a, NULL);
+		Array_takeObject(a, Data_NewBlock(0, 32, b));  Array_takeObject(a, Data_NewBlock(0, 33, b));  Array_takeObject(a, Data_NewBlock(0, 300, b));
+		b[299] ^= 1;  Array_takeObject(a, Data_NewBlock(0, 300, b));  b[299] ^= 1;
+		}
+	/* header; array of 30; 2 reals, 1 float, 2 booleans, null; 4 data; 11 offsets of 2 bytes; trailer */
+	CHECK(same_after_maxcomp(a, 8 + 3 + 30 + 2 * 9 + 5 + 3 + (32 + 33 + 300 + 300) + (3 + 3 + 4 + 4) + 2 * 11 + 32));
+	}
+
+TEST(maxcomp_is_fast) {                                          /* 150,000 different reals took over 30 seconds without the sanitizers */
+	enum { N = 150000 };
+	cleanO Array a = newO(Array);
+	for (int i = 0; i < N; ++i) Array_takeObject(a, Real_Value(i + 0.5));
+	CHECK(same_after_maxcomp(a, 8 + 6 + 4 * N + 9 * N + 4 * (N + 1) + 32));
+	}
+
 TEST(date_edges) {
 	/* real 0x33 = date; seconds since 2001 as a double */
 	unsigned char nan[] = { 0x33, 0x7F, 0xF8, 0, 0, 0, 0, 0, 0 };
@@ -139,6 +171,8 @@ int main(void) {
 	RUN(byte_flips_never_crash);
 	RUN(utf16_strings_swap_bytes);
 	RUN(binary_options);
+	RUN(maxcomp_shares_equal_values);
+	RUN(maxcomp_is_fast);
 	RUN(date_edges);
 	RUN(shared_container_amplification);
 	SUMMARY();

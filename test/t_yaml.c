@@ -27,9 +27,9 @@ typedef struct { const char *in; uhuge fl; const char *want; } Row;
 static const Row rows[] = {
 	/* block style */
 	{"a: 1\nb: two\n", 0, "{\"a\":1,\"b\":\"two\"}"}, {"- 1\n- - 2\n  - 3\n- x: 1\n  y: 2\n", 0, "[1,[2,3],{\"x\":1,\"y\":2}]"},
-	{"k:\n- 1\n- 2\nj: 3\n", 0, "{\"j\":3,\"k\":[1,2]}"}, {"k:\n  - 1\nj:\n", 0, "{\"j\":null,\"k\":[1]}"},
+	{"k:\n- 1\n- 2\nj: 3\n", 0, "{\"k\":[1,2],\"j\":3}"}, {"k:\n  - 1\nj:\n", 0, "{\"k\":[1],\"j\":null}"},
 	{"# c\n---\na: b # c\n...\n", 0, "{\"a\":\"b\"}"}, {"%YAML 1.2\n---\nx\n", 0, "\"x\""}, {"a: 1\r\nb: 2\r\n", 0, "{\"a\":1,\"b\":2}"},
-	{"\xEF\xBB\xBF- 1", 0, "[1]"}, {"? long key\n: value\n? b\n", 0, "{\"b\":null,\"long key\":\"value\"}"}, {"---\n", 0, "null"},
+	{"\xEF\xBB\xBF- 1", 0, "[1]"}, {"? long key\n: value\n? b\n", 0, "{\"long key\":\"value\",\"b\":null}"}, {"---\n", 0, "null"},
 	{"a: b c\n  d\n\n  e\n", 0, "{\"a\":\"b c d\\ne\"}"}, {"url: http://x.y/z#w\n", 0, "{\"url\":\"http:\\/\\/x.y\\/z#w\"}"},
 	/* block scalars */
 	{"a: |+\n   \n\nb: 1", 0, "{\"a\":\"\\n\\n\",\"b\":1}"}, {"--- |+\n  \n  \n...\n", 0, "\"\\n\\n\""}, {"- |+\n x\n ", 0, "[\"x\\n\"]"},
@@ -51,7 +51,7 @@ static const Row rows[] = {
 	{"!!map {a: !!seq [1]}", 0, "{\"a\":[1]}"}, {"!!timestamp 2001-01-01T00:00:00Z", 0, "{\"CF$Date\":\"2001-01-01T00:00:00Z\"}"}, {"!<tag:yaml.org,2002:str> 1", 0, "\"1\""},
 	/* anchors, aliases, merges */
 	{"a: &x [1]\nb: *x\n", 0, "{\"a\":[1],\"b\":[1]}"}, {"a: &x\n  k: 1\nb:\n  <<: *x\n  j: 2\n", 0, "{\"a\":{\"k\":1},\"b\":{\"j\":2,\"k\":1}}"},
-	{"- &x {k: 1, m: 1}\n- &y {k: 2, n: 2}\n- {<<: [*x, *y], m: 3}\n", 0, "[{\"k\":1,\"m\":1},{\"k\":2,\"n\":2},{\"k\":1,\"m\":3,\"n\":2}]"},
+	{"- &x {k: 1, m: 1}\n- &y {k: 2, n: 2}\n- {<<: [*x, *y], m: 3}\n", 0, "[{\"k\":1,\"m\":1},{\"k\":2,\"n\":2},{\"m\":3,\"k\":1,\"n\":2}]"},
 	{"&k key: *k\n", 0, "{\"key\":\"key\"}"}, {"{\"<<\": 1}", 0, "{\"<<\":1}"}, {"<<: 1\n", PLIST_Strict, "{\"<<\":1}"},
 	{"{CF$UID: 5}", 0, "{\"CF$UID\":5}"}, {"{CF$Data: AQID}", 0, "{\"CF$Data\":\"AQID\"}"},
 	/* only the first document is loaded */
@@ -101,7 +101,7 @@ TEST(strings_come_back_as_strings) {
 TEST(layout) {
 	cleanO Obj o = L("{\"b\":[1,{\"x\":[],\"y\":{}},[2,3]],\"a\":\"two\\nlines\",\"c\":5.0,\"d\":{\"CF$Data\":\"AQID\"},\"e\":{\"CF$UID\":7}}", 0);
 	cleanO Real r = Real_Value(5.0); Dict_set((Dictionary)o, "c", r);
-	CHECK_STR(YT(o, 0), "a: |-\n  two\n  lines\nb:\n  - 1\n  - x: []\n    \"y\": {}\n  - - 2\n    - 3\nc: 5.0\nd: !!binary \"AQID\"\ne: {CF$UID: 7}\n");
+	CHECK_STR(YT(o, PLIST_SortKeys), "a: |-\n  two\n  lines\nb:\n  - 1\n  - x: []\n    \"y\": {}\n  - - 2\n    - 3\nc: 5.0\nd: !!binary \"AQID\"\ne: {CF$UID: 7}\n");
 	cleanO Data ch = YW(o, PList_chunk_set(4)); CHECK(has(ch, "d: !!binary |\n  AQID\n"));
 	}
 
@@ -140,11 +140,11 @@ TEST(small_files_cannot_ask_for_much) {
 	for (int i = 1; i < 9; ++i) { p += snprintf(b + p, sizeof b - p, "- &a%d [", i); for (int j = 0; j < 10; ++j) p += snprintf(b + p, sizeof b - p, "*a%d,", i - 1); p += snprintf(b + p, sizeof b - p, "]\n"); }
 	cleanO Obj o = Y(b, 0); CHECK(o); CHECK(o && !YW(o, 0) && strstr(OError(), "nodes"));
 	/* a long key used again and again through an alias, and merges that copy a mapping again and again */
-	int klen = 1 << 20, n = 400; char *k = malloc(klen + n * 40 + 100); p = sprintf(k, "- &k "); memset(k + p, 'k', klen); p += klen; k[p++] = '\n';
-	for (int i = 0; i < n; ++i) p += sprintf(k + p, "- {*k : 1}\n");
-	CHECK(refused(k, 0, "bytes of keys")); p = sprintf(k, "- &m {");
-	for (int i = 0; i < 20000; ++i) p += sprintf(k + p, "k%d: 1,", i);
-	p += sprintf(k + p, "}\n"); for (int i = 0; i < 100; ++i) p += sprintf(k + p, "- {<<: *m}\n");
+	int klen = 1 << 20, n = 400, size = klen + n * 40 + 100; char *k = malloc(size); p = snprintf(k, size, "- &k "); memset(k + p, 'k', klen); p += klen; k[p++] = '\n';
+	for (int i = 0; i < n; ++i) p += snprintf(k + p, size - p, "- {*k : 1}\n");
+	CHECK(refused(k, 0, "bytes of keys")); p = snprintf(k, size, "- &m {");
+	for (int i = 0; i < 20000; ++i) p += snprintf(k + p, size - p, "k%d: 1,", i);
+	p += snprintf(k + p, size - p, "}\n"); for (int i = 0; i < 100; ++i) p += snprintf(k + p, size - p, "- {<<: *m}\n");
 	CHECK(refused(k, 0, "nodes")); free(k);
 	}
 
@@ -156,7 +156,7 @@ TEST(errors_are_reported) {
 	}
 
 TEST(files) {
-	char path[] = "/tmp/t_yaml_XXXXXX"; int fd = mkstemp(path); if (fd < 0) return; close(fd);
+	char path[300]; if (!t_temp(path, sizeof path)) return;
 	cleanO Obj o = Y("a: [1, 2.5]\n", 0); CHECK(Yaml_save(path, o, 0));
 	cleanO Obj b = Yaml_Load(path, 0); CHECK(b); CHECK_STR(b ? J(b) : "", "{\"a\":[1,2.5]}");
 	unlink(path); CHECK(!Yaml_Load(path, 0));

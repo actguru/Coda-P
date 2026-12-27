@@ -8,20 +8,21 @@ static const char *APPLE = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 TEST(layout) {
 	CHECK(PLIST_FORMATS == 0xFFFF);
 	CHECK(PLIST_Coda_C == 1 && PLIST_Apple == 2 && PLIST_Binary == 4 && PLIST_Json == 8);
+	CHECK(PLIST_INI == 1 << 8 && INI_Typed == 1LL << 45 && !(PLIST_FORMATS & INI_Typed));
 	CHECK(PLIST_Stricter == (PLIST_Strict | PLIST_NoTrailing));
 	CHECK(!(PLIST_KNOWN & (BIT63)));
 	CHECK(PList_chunk(PList_chunk_set(300)) == 300);
 	CHECK(PList_chunk(PList_chunk_set(4095)) == 4095);
-	CHECK(PList_chunk(PLIST_Json | PLIST_Strict | PLIST_UnsortedDict | PLIST_ITUNES) == 0);
+	CHECK(PList_chunk(PLIST_Json | PLIST_Strict | PLIST_SortKeys | PLIST_ITUNES) == 0);
 	CHECK(PList_oneFormat(PLIST_Json) && !PList_oneFormat(PLIST_Json | PLIST_Apple) && !PList_oneFormat(0));
 	CHECK(PList_formats(PLIST_Json | PLIST_Strict) == PLIST_Json);
 	CHECK(!PList_hasReserved(PLIST_KNOWN));
-	CHECK(PList_hasReserved(1LL << 8) && PList_hasReserved(BIT63) && PList_hasReserved(1LL << 20));
+	CHECK(PList_hasReserved(1LL << 9) && PList_hasReserved(BIT63) && PList_hasReserved(1LL << 21));
 	CHECK(!PList_hasReserved(PList_chunk_set(4095)));      /* the whole chunk field is legal */
 	}
 
 TEST(reserved_bits_rejected_by_loaders) {
-	long long bad[] = { 1LL << 8, 1LL << 15, 1LL << 20, 1LL << 30, BIT63 };
+	long long bad[] = { 1LL << 9, 1LL << 15, 1LL << 21, 1LL << 30, BIT63 };
 	for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
 		cleanO Obj a = L("{}", bad[i]);                  CHECK(!a);
 		cleanO Obj b = PList_FromBlock(strlen(APPLE), (pointer)APPLE, bad[i]);   CHECK(!b);
@@ -33,7 +34,7 @@ TEST(reserved_bits_rejected_by_loaders) {
 
 TEST(reserved_bits_rejected_by_writers) {
 	cleanO Obj o = L("{\"a\":1}", 0);
-	long long bad[] = { 1LL << 8, BIT63 };
+	long long bad[] = { 1LL << 9, BIT63 };
 	for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i)
 		for (long long f = PLIST_Coda_C; f <= (long long)PLIST_Json; f <<= 1) { cleanO Data d = W(o, f | bad[i]); CHECK(!d); }
 	}
@@ -111,16 +112,68 @@ TEST(chunk_width_only_from_chunk_field) {
 	cleanO Data d = Data_NewBlock(NULL, 150, big);
 	cleanO Array a = newO(Array); Array_takeObject(a, keepO(d));
 	cleanO Data x0 = W(a, PLIST_Apple);
-	cleanO Data x1 = W(a, PLIST_Apple | PLIST_UnsortedDict | PLIST_ITUNES);   /* option bits must not change wrapping */
+	cleanO Data x1 = W(a, PLIST_Apple | PLIST_SortKeys | PLIST_ITUNES);   /* option bits must not change wrapping */
 	CHECK(x0 && x1);
 	CHECK(lines(x0) == lines(x1));
 	cleanO Data x2 = W(a, PLIST_Apple | PList_chunk_set(24));
-	cleanO Data x3 = W(a, PLIST_Apple | PList_chunk_set(24) | PLIST_UnsortedDict);
+	cleanO Data x3 = W(a, PLIST_Apple | PList_chunk_set(24) | PLIST_SortKeys);
 	CHECK(x2 && x3 && sizeO(x2) == sizeO(x3));
 	CHECK(x2 && x0 && sizeO(x2) > sizeO(x0));              /* narrower lines give more of them */
 	}
 
+/* where each of the six keys is first written, as a string of digits: "012345" is the order of the names */
+static const char *order(Data d, const char *const *names) {
+	static char buf[8]; int at[6], n = d ? (int)sizeO(d) : 0;
+	for (int k = 0; k < 6; ++k) {
+		int len = (int)strlen(names[k]); at[k] = -1;
+		for (int i = 0; i + len <= n && at[k] < 0; ++i) if (!memcmp((char *)d + i, names[k], len)) at[k] = i;
+		if (at[k] < 0) return "missing";
+		}
+	for (int k = 0; k < 6; ++k) { int rank = 0; for (int j = 0; j < 6; ++j) rank += at[j] < at[k]; buf[rank] = '0' + k; }
+	buf[6] = 0; return buf;
+	}
+
+static Data AW(Obj obj, uhuge flags) {
+	cleanO FileMem fm = FileMem_Open(NULL);
+	if (!CodaAny_toStream(fm, obj, PLIST_ObjectStream | flags)) return NULL;
+	return FileMem_ToData(fm);
+	}
+
+static int equal(Data a, Data b) { return a && b && sizeO(a) == sizeO(b) && !memcmp(a, b, sizeO(a)); }
+
+/* Every format keeps the order of the keys, and sorts them with PLIST_SortKeys, at every level */
+TEST(key_order) {
+	#pragma GCC diagnostic push
+	#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+	uhuge old = PLIST_UnsortedDict;
+	#pragma GCC diagnostic pop
+	CHECK(old == 1ULL << 18 && PLIST_SortKeys == 1ULL << 20 && !(PLIST_ITUNES & (old | PLIST_SortKeys)));
+	static const char *const names[] = {"keyZ", "keyB", "keyM", "keyY", "keyA", "keyX"};      /* the order they are added in */
+	cleanO Obj o = L("{keyZ:1,keyB:2,keyM:{keyY:3,keyA:4,keyX:5}}", 0); CHECK(o); if (!o) return;
+	static const uhuge fmts[] = {PLIST_Coda_C, PLIST_Apple, PLIST_Binary, PLIST_Json, PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_CSource};
+	for (unsigned f = 0; f < sizeof fmts / sizeof *fmts; ++f) {
+		cleanO Data plain = AW(o, fmts[f]), sorted = AW(o, fmts[f] | PLIST_SortKeys);
+		cleanO Data was = AW(o, fmts[f] | old), both = AW(o, fmts[f] | old | PLIST_SortKeys);
+		CHECK(plain && sorted && !equal(plain, sorted));
+		CHECK(equal(plain, was));                           /* PLIST_UnsortedDict does nothing */
+		CHECK(equal(sorted, both));
+		if (fmts[f] != PLIST_Binary && fmts[f] != PLIST_CSource) {      /* these two do not write the keys top down */
+			CHECK_STR(order(plain, names), "012345");
+			CHECK_STR(order(sorted, names), fmts[f] == PLIST_Toml ? "102453" : "124530");      /* B, M { A, X, Y }, Z; TOML has the table M last */
+			}
+		if (fmts[f] == PLIST_CSource) continue;             /* cannot be loaded; t_csource.c compiles it */
+		cleanO Obj p = plain ? CodaAny_FromBlock((int)sizeO(plain), plain, 0) : NULL, s = sorted ? CodaAny_FromBlock((int)sizeO(sorted), sorted, 0) : NULL;
+		cleanO Data pj = p ? W(p, PLIST_Json) : NULL, sj = s ? W(s, PLIST_Json) : NULL;
+		CHECK_STR(order(pj, names), "012345");
+		CHECK_STR(order(sj, names), fmts[f] == PLIST_Toml ? "102453" : "124530");
+		}
+	/* a new value for a key leaves the key where it is, and a new key goes last */
+	Dict_take((Dictionary)o, "keyZ", Huge_Value(6)); Dict_take((Dictionary)o, "keyC", Huge_Value(7));
+	CHECK_STR(J(o), "{\"keyZ\":6,\"keyB\":2,\"keyM\":{\"keyY\":3,\"keyA\":4,\"keyX\":5},\"keyC\":7}");
+	}
+
 int main(void) {
+	RUN(key_order);
 	RUN(layout);
 	RUN(reserved_bits_rejected_by_loaders);
 	RUN(reserved_bits_rejected_by_writers);

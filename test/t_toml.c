@@ -27,7 +27,7 @@ typedef struct { const char *in; uhuge fl; const char *want; } Row;
 static const Row rows[] = {
 	{"", 0, "{}"}, {"# c\na = 1 # d\r\nb=\"x\"", 0, "{\"a\":1,\"b\":\"x\"}"}, {"\xEF\xBB\xBF" "a=1", 0, "{\"a\":1}"},
 	/* tables */
-	{"[a]\nx=1\n[a.b]\ny=2\n[c.d]\n[c]\nz=3", 0, "{\"a\":{\"b\":{\"y\":2},\"x\":1},\"c\":{\"d\":{},\"z\":3}}"}, {"[[p]]\nn=1\n[[p.q]]\n[p.r]\n[[p]]\n", 0, "{\"p\":[{\"n\":1,\"q\":[{}],\"r\":{}},{}]}"},
+	{"[a]\nx=1\n[a.b]\ny=2\n[c.d]\n[c]\nz=3", 0, "{\"a\":{\"x\":1,\"b\":{\"y\":2}},\"c\":{\"d\":{},\"z\":3}}"}, {"[[p]]\nn=1\n[[p.q]]\n[p.r]\n[[p]]\n", 0, "{\"p\":[{\"n\":1,\"q\":[{}],\"r\":{}},{}]}"},
 	{"a.b.c = 1\na.b.d = 2\n[ x . \"y z\" . 'w' ]\n", 0, "{\"a\":{\"b\":{\"c\":1,\"d\":2}},\"x\":{\"y z\":{\"w\":{}}}}"}, {"[f]\na.c=1\n[f.a.t]\ns=1", 0, "{\"f\":{\"a\":{\"c\":1,\"t\":{\"s\":1}}}}"},
 	{"a = {b.c = 1, d = [1, {e = 2}]}", 0, "{\"a\":{\"b\":{\"c\":1},\"d\":[1,{\"e\":2}]}}"}, {"a = [\n 1, # c\n 2,\n]", 0, "{\"a\":[1,2]}"}, {"\"\" = 1\n1.2 = 3", 0, "{\"\":1,\"1\":{\"2\":3}}"},
 	/* defined twice */
@@ -67,7 +67,9 @@ TEST(table) {
 		if (!o) continue;
 		cleanO Data d = YW(o, 0);
 		cleanO Obj back = d ? Toml_FromBlock((int)sizeO(d), d, PLIST_NoTrailing) : NULL;
-		CHECK_STR(back ? J(back) : "(does not load back)", rows[i].want);
+		/* a table's plain values are written before the tables in it, so only the sorted text must be the same */
+		char want[4096]; snprintf(want, sizeof want, "%s", JS(o));
+		CHECK_STR(back ? JS(back) : "(does not load back)", want);
 		}
 	}
 
@@ -92,7 +94,7 @@ TEST(strings_come_back_as_strings) {
 
 TEST(layout) {
 	cleanO Obj o = L("{\"b\":[1,{\"x\":[]},[2,3]],\"a\":\"two\\nlines\",\"d\":{\"CF$Data\":\"AQID\"},\"t\":{\"u\":{\"v\":1}},\"w\":[{\"k k\":1},{}],\"z\":{},\"n\":null}", 0);
-	CHECK_STR(YT(o, 0), "a = \"\"\"\ntwo\nlines\"\"\"\nb = [\n  1,\n  {x = []},\n  [2, 3]\n]\nd = {\"CF$Data\" = \"AQID\"}\nn = {\"CF$Null\" = true}\n\n[t.u]\nv = 1\n\n[[w]]\n\"k k\" = 1\n\n[[w]]\n\n[z]\n");
+	CHECK_STR(YT(o, PLIST_SortKeys), "a = \"\"\"\ntwo\nlines\"\"\"\nb = [\n  1,\n  {x = []},\n  [2, 3]\n]\nd = {\"CF$Data\" = \"AQID\"}\nn = {\"CF$Null\" = true}\n\n[t.u]\nv = 1\n\n[[w]]\n\"k k\" = 1\n\n[[w]]\n\n[z]\n");
 	}
 
 static Dictionary one(Obj $CONSUMED obj) { Dictionary d = newO(Dictionary); Dict_take(d, "v", obj); return d; }
@@ -120,12 +122,12 @@ TEST(strict_writer_refuses) {
 TEST(depth_limit) {                                                     /* the file is level 1, so "a" is level 2 and 99 more fit */
 	char t[1024]; int p, k;
 	for (int n = 99; n <= 100; ++n) {
-		p = sprintf(t, "a="); for (k = 0; k < n; ++k) t[p++] = '['; for (k = 0; k < n; ++k) t[p++] = ']'; t[p] = 0;
+		p = snprintf(t, sizeof t, "a="); for (k = 0; k < n; ++k) t[p++] = '['; for (k = 0; k < n; ++k) t[p++] = ']'; t[p] = 0;
 		if (n == 99) { cleanO Obj o = Y(t, 0); CHECK(o); cleanO Data d = o ? YW(o, 0) : NULL; CHECK(d); } else CHECK(refused(t, 0, "levels"));
-		p = sprintf(t, "[a"); for (k = 1; k < n; ++k) p += sprintf(t + p, ".a"); sprintf(t + p, "]\n");
+		p = snprintf(t, sizeof t, "[a"); for (k = 1; k < n; ++k) p += snprintf(t + p, sizeof t - p, ".a"); snprintf(t + p, sizeof t - p, "]\n");
 		if (n == 99) { cleanO Obj o = Y(t, 0); CHECK(o); cleanO Data d = o ? YW(o, 0) : NULL; CHECK(d); } else CHECK(refused(t, 0, "levels"));
 		}
-	p = sprintf(t, "[a.a.a.a.a.a.a.a.a.a]\nb"); for (k = 0; k < 80; ++k) p += sprintf(t + p, ".b"); p += sprintf(t + p, " = "); for (k = 0; k < 20; ++k) t[p++] = '['; t[p] = 0;
+	p = snprintf(t, sizeof t, "[a.a.a.a.a.a.a.a.a.a]\nb"); for (k = 0; k < 80; ++k) p += snprintf(t + p, sizeof t - p, ".b"); p += snprintf(t + p, sizeof t - p, " = "); for (k = 0; k < 20; ++k) t[p++] = '['; t[p] = 0;
 	CHECK(refused(t, 0, "levels"));
 	}
 
@@ -137,7 +139,7 @@ TEST(errors_are_reported) {
 	}
 
 TEST(files) {
-	char path[] = "/tmp/t_toml_XXXXXX"; int fd = mkstemp(path); if (fd < 0) return; close(fd);
+	char path[300]; if (!t_temp(path, sizeof path)) return;
 	cleanO Obj o = Y("a = [1, 2.5]\n", 0); CHECK(Toml_save(path, o, 0));
 	cleanO Obj b = Toml_Load(path, 0); CHECK(b); CHECK_STR(b ? J(b) : "", "{\"a\":[1,2.5]}");
 	unlink(path); CHECK(!Toml_Load(path, 0));

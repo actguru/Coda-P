@@ -108,7 +108,7 @@ TEST(strings_are_constants) {
 	}
 
 TEST(sample_is_up_to_date) {
-	cleanO Obj o = sample(); cleanO Data d = CW(o, "csource_sample", 0); CHECK(d); if (!d) return;
+	cleanO Obj o = sample(); cleanO Data d = CW(o, "csource_sample", PLIST_SortKeys); CHECK(d); if (!d) return;
 	FILE *fp = fopen("csource_sample.c", "rb"); if (!fp) { printf("  note: not run in test/, so the text of csource_sample.c was not compared\n"); return; }
 	char *buf = malloc(sizeO(d) + 1); size_t n = fread(buf, 1, sizeO(d) + 1, fp); fclose(fp);
 	CHECK(n == (size_t)sizeO(d) && !memcmp(buf, d, n)); free(buf);
@@ -135,6 +135,9 @@ TEST(names) {
 TEST(names_from_files) {
 	static char *files[][2] = {{"settings.c", "settings_plist"}, {"/a.b/my-set.tar.c", "my_set_plist"}, {"9x", "_9x_plist"}, {"int.c", "int_plist"}, {".c", "_plist"}, {"", "_plist"}, {"a/", "a__plist"}, {"\xC3\xA9.c", "___plist"}, {NULL, "new_plist"}};
 	cleanO Obj o = Huge_Value(1);
+#ifdef _WIN32
+	{ cleanO Char w = CSource_funName("C:\\some.dir\\my-set.c"); CHECK_STR(w, "my_set_plist"); cleanO Char r = CSource_funName("C:my-set.c"); CHECK_STR(r, "my_set_plist"); }
+#endif
 	for (unsigned i = 0; i < sizeof files / sizeof *files; ++i) { cleanO Char n = CSource_funName(files[i][0]); CHECK_STR(n, files[i][1]); cleanO Data d = CW(o, n, 0); CHECK(d); }
 	char lng[300]; memset(lng, 'a', 299); lng[299] = 0; cleanO Char n = CSource_funName(lng); cleanO Data d = CW(o, n, 0); CHECK(d);
 	}
@@ -156,7 +159,7 @@ TEST(limits_and_errors) {
 	}
 
 TEST(files) {
-	char path[] = "/tmp/t_csrc_XXXXXX"; int fd = mkstemp(path); if (fd < 0) return; close(fd);
+	char path[300]; if (!t_temp(path, sizeof path)) return;
 	cleanO Obj o = sample(); CHECK(CSource_save(path, o, "f", 0)); cleanO Data d = CW(o, "f", 0);
 	FILE *fp = fopen(path, "rb"); fseek(fp, 0, SEEK_END); CHECK(ftell(fp) == (long)sizeO(d)); fclose(fp); unlink(path);
 	CHECK(!CSource_save("/no/such/folder/x.c", o, "f", 0));
@@ -169,7 +172,7 @@ TEST(numbers_do_not_follow_the_locale) {
 	}
 
 int main(int argc, char **argv) {
-	if (argc > 1) { cleanO Obj o = sample(); return CSource_save(argv[1], o, "csource_sample", 0) ? 0 : 1; }
+	if (argc > 1) { cleanO Obj o = sample(); return CSource_save(argv[1], o, "csource_sample", PLIST_SortKeys) ? 0 : 1; }
 	RUN(compiled_sample); RUN(strings_are_constants); RUN(sample_is_up_to_date); RUN(single_values); RUN(names); RUN(names_from_files); RUN(limits_and_errors); RUN(files); RUN(numbers_do_not_follow_the_locale);
 	SUMMARY();
 	}
