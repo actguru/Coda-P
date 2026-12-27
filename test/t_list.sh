@@ -32,7 +32,8 @@ same() { left_out "$@" && return; count=$((count+1))
 	"$LIST" "$@" > "$DIR/a.json" && "$LIST" "$@" -dj > "$DIR/b.json" || fail "exit status, $*"
 	"$LIST" "$DIR/a.json" -dc > "$DIR/a.clist" 2>&1 || fail "does not load: $*"
 	"$LIST" "$DIR/b.json" -dc > "$DIR/b.clist" 2>&1
-	cmp -s "$DIR/a.clist" "$DIR/b.clist" || fail "loads as something else: $*"; }
+	# cksum and not cmp, which MSYS2 does not have by itself
+	[ "$(cksum < "$DIR/a.clist")" = "$(cksum < "$DIR/b.clist")" ] || fail "loads as something else: $*"; }
 
 numbers() { awk -v n="$1" 'BEGIN { printf "["; for(j=1;j<=n;++j) printf "%s%d",(j>1?",":""),j; print "]" }'; }
 keys()    { awk -v n="$1" 'BEGIN { printf "{"; for(j=1;j<=n;++j) printf "%sk%04d:%d",(j>1?",":""),j,j; print "}" }'; }
@@ -135,7 +136,7 @@ printf '{"z":1,"b":2,"m":3}' > "$DIR/order.json"; count=$((count+2))
 count=$((count+1))
 "$LIST" '+/=[10,13,26,"\r\n\n"]' -eb -w:- > "$DIR/pipe.bin" || fail "binary to <stdout>"
 "$LIST" - -dj < "$DIR/pipe.bin" > "$DIR/pipe.txt" || fail "binary from <stdin>"
-"$LIST" '+/=[10,13,26,"\r\n\n"]' -dj | cmp -s - "$DIR/pipe.txt" || fail "binary through a pipe: $(cat "$DIR/pipe.txt")"
+[ "$("$LIST" '+/=[10,13,26,"\r\n\n"]' -dj | cksum)" = "$(cksum < "$DIR/pipe.txt")" ] || fail "binary through a pipe: $(cat "$DIR/pipe.txt")"
 
 # INI: by the end of the file name or with -ini, never from the contents
 printf 'zip = 01234\r\n[server]\r\nport = 8080\r\non = True\r\n' > "$DIR/a.ini"; cp "$DIR/a.ini" "$DIR/b.INI"; cp "$DIR/a.ini" "$DIR/a.conf"
@@ -165,7 +166,7 @@ if "$LIST" "$DIR/a.conf" > /dev/null 2>&1; then fail "INI without -ini"; fi
 if "$LIST" +ini "$DIR/a.ini" > /dev/null 2>&1; then fail "INI with +ini"; fi
 if "$LIST" "$DIR/a.ini" -w > "$DIR/out" 2>&1; then fail "INI was saved"; fi
 grep -q 'can only be loaded' "$DIR/out" || fail "message for saving INI: $(cat "$DIR/out")"
-cmp -s "$DIR/a.ini" "$DIR/a.conf" || fail "a refused save changed the file"
+[ "$(cksum < "$DIR/a.ini")" = "$(cksum < "$DIR/a.conf")" ] || fail "a refused save changed the file"
 show '{"zip":"01234","server":{"port":"8080","on":"True"}}' "$DIR/a.ini" -ej -w:-
 
 # What JSON can't hold
