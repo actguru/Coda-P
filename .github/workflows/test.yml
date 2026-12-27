@@ -16,3 +16,19 @@ jobs:
           repository: actguru/Coda-C
           path: coda-c
       - run: make -C test CODAC=../coda-c
+  windows:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: actguru/Coda-C
+          path: coda-c
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: make
+          pacboy: gcc:p
+      - run: make -C test CC=gcc CODAC=../coda-c
+        shell: msys2 {0}
