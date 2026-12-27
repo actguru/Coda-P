@@ -95,7 +95,7 @@ description:
 returns:
   As the C library functions do. On Windows, coda_snprintf() returns a negative number if the text did not fit in {buf}.
 notes:
-  When CODA_C_RAW is 1, coda-p.h marks strtod(3) and strtof(3) as deprecated, because they follow the program's locale. Define it as 2 to get these names without that warning.
+  coda-p.h marks strtod(3) and strtof(3) as deprecated, because they follow the program's locale. Define CODA_C_RAW as 3 to get these names without that warning.
 example:
   char buf[32]; coda_snprintf(buf, sizeof(buf), "%.2f", coda_strtod("3.25", 0));
   printf("%s\n", buf);
