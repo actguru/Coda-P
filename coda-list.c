@@ -21,10 +21,17 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 
 	#define QWebsite "www.coda-c.com"
 	#define QCopyYears	"2026"
-	#define QVersion	"4.3"
+	#define QVersion	"4.4"
 
 	#define CODA_C_RAW  1
 	#include "./coda-p.h"
+
+ 	#include "./coda-p.h"
+
+#if _WIN32
+	#include <fcntl.h>
+	#include <io.h>
+#endif
 
 void vi_about(bool junk);
 void about(void);
@@ -34,7 +41,8 @@ huge cs_toHuge(const char* str);
 Char obj_xmlTag(Obj obj);
 Char obj_ToString(Obj obj);
 Char obj_FromString(Obj obj,char *string);
-void PList_Diag2Level(Obj list,FILE *os,int maxlevel);
+void PList_Diag2Level2(Obj list,FILE *os,int maxlevel,bool sorted);
+void PList_ShortJson(Obj list,FILE *os,int maxlevel,int maxarray,bool sorted);
 Data stdin_read(void);
 
 	typedef unsigned long long uhuge;
@@ -65,15 +73,18 @@ void about() {
 	printf("\n");
 	printf("    -v     Verbose(on): display processing messages ## +v (off)\n");
 	printf("    -d     No display at end of arguments\n");
-	printf("    -dn    Display at end of arguments\n");
-	printf("    -dw    Display at end of arguments, if not written (default)\n");
+	printf("    -dn    Display at end of arguments, as JSON with long items cut\n");
+	printf("    -dw    The same, if not written (default)\n");
+	printf("    -dl    Display a list with object types at end of arguments\n");
 	printf("    -da    Display Apple XML at end of arguments\n");
 	printf("    -dc    Display Coda-C XML at end of arguments\n");
-	printf("    -dj    Display JSON at end of arguments\n");
+	printf("    -dj    Display JSON at end of arguments, never cut\n");
 	printf("    -dy    Display YAML at end of arguments\n");
 	printf("    -dt    Display TOML at end of arguments\n");
 	printf("    -dx    Display NeXTSTEP text at end of arguments\n");
 	printf("    -ds    Display C source at end of arguments\n");
+	printf("    -l:#   Show the first # items of an array for -dn & -dw (10), -l:0 cuts nothing\n");
+	printf("    -p:#   Show # levels for -dn, -dw & -dl (10)\n");
 	printf("\n");
 	printf("    -c     Display copyright and version information\n");
 	printf("    -n     Output a newline\n");
@@ -105,15 +116,19 @@ void aboute() {
 	printf("    -pretty    Add spaces and new lines to JSON (+pretty)\n");
 	printf("    -xhead     Do not Output XML Headers        (+xhead)\n");
 	printf("    -xml1      Add new lines for leafs in XML   (+xml1)\n");
-	printf("    -unsorted  Unsorted Dictionary keys         (+unsorted)\n");
+	printf("    -sorted    Sort Dictionary keys, also in the display (+sorted)\n");
 	printf("    -noes      Do not escape slashes in JSON    (+noes)\n");
 	printf("    -nocomp    Do not compress Binary output    (+nocomp)\n");
 	printf("    -maxcomp   Maximize compression for Binary  (+maxcomp)\n");
 	printf("    -html      Only escape / if </ for JSON     (+html)\n");
 	printf("\n");
 	printf("  Input Options\n");
-	printf("    -strict    No JSON conversions\n");
-	printf("    +strict    JSON conversion for <uid>, <date>, & <data>. (non-standard) (default)\n");
+printf("    -ini       Load the files that follow, and <stdin>, as INI. INI is not found from the contents\n");
+printf("    +ini       Never load INI. By default only a file name that ends in .ini is loaded as INI\n");
+printf("    -typed     INI: numbers, true and false get their own type; without it all are strings (+typed)\n");
+	printf("    -strict    Follow each format's standard: JSON5 input, duplicate keys in XML and YAML,\n");
+	printf("               and other extras are errors; no CF$ conversion of <uid>, <date>, & <data>\n");
+	printf("    +strict    Load the extras, and convert the CF$ dictionaries (default)\n");
 	printf("\n");
 	}
 
@@ -132,8 +147,8 @@ void abouto() {
 	printf("    dict  (a new container)\n");
 	printf("    true\n");
 	printf("    false\n");
-	printf("    null (arrays allow nulls, but not for all formats)\n");
-	printf("    jsonnull (placeholder for dictionary JSON null)\n");
+	printf("    null (for arrays, but not for all formats; adds nothing to a dictionary)\n");
+	printf("    jsonnull (a null in a dictionary)\n");
 	printf("    string:Green_Tea\n");
 	printf("    int:12345  (or integer:)\n");
 	printf("    uid:12345  (CF$UID)\n");
@@ -162,6 +177,8 @@ void abouto() {
 		int  verbose;
 		int  nwrites;
 		int  printlevel;
+ 		int  printarray;
+		int  ini;
 		Data stdinData;
 		} *Self;
 
@@ -169,7 +186,9 @@ void abouto() {
 		_ plist=newO(Dictionary);
 		_ filename=Char_Value("new.clist");
 		_ display=2;
-		_ printlevel=10;
+		_ printlevel=EOF;
+ 		_ printarray=10;
+		_ ini=EOF;
 		_ savemode=0;
 		_ filemode=PLIST_Coda_C;
 		_ datamode=72;
@@ -180,6 +199,11 @@ void abouto() {
 		}
 
 	#define inflags(self) ( outflags(self) & ~PLIST_FORMATS )
+
+	static huge loadflags(Self self,char *file) {
+		bool ini=(_ ini==EOF ? file && cs_suffixCap(".ini",file) : _ ini);
+		return(inflags(self) | (ini ? PLIST_INI : 0));
+		}
 
 	static Obj savefile(Self self,char *file,huge flags) {
 		if (!((flags&PLIST_CSource) && _ funname)) return CodaAny_save(file,_ plist,flags);
@@ -195,24 +219,26 @@ void abouto() {
 	static void fini(Self self) {
 		if (_ display==2) _ display=(_ nwrites?0:1);
 		if (_ display) {
+			huge sorted=(_ savemode & PLIST_SortKeys);
 			if (_ display==3) {
-				if (!CodaP_toStream(stdout,_ plist,PLIST_Apple|PLIST_NoEncoding|PLIST_NoDoctype))
+				if (!CodaP_toStream(stdout,_ plist,PLIST_Apple|PLIST_NoEncoding|PLIST_NoDoctype|sorted))
 					Quit_("Error: %s",OError());
 				}
 			ei (_ display==4) {
-				if (!CodaP_toStream(stdout,_ plist,PLIST_Json|JSON_Pretty|JSON_NoEscapeSlash))
+				if (!CodaP_toStream(stdout,_ plist,PLIST_Json|JSON_Pretty|JSON_NoEscapeSlash|sorted))
 					Quit_("Error: %s",OError());
 				}
 			ei (_ display==5) {
-				if (!CodaP_toStream(stdout,_ plist,PLIST_Coda_C|PLIST_NoEncoding|PLIST_NoDoctype))
+				if (!CodaP_toStream(stdout,_ plist,PLIST_Coda_C|PLIST_NoEncoding|PLIST_NoDoctype|sorted))
 					Quit_("Error: %s",OError());
 				}
+			ei (_ display==10) PList_Diag2Level2(_ plist,stdout,(_ printlevel<0 ? 10 : _ printlevel),sorted!=0);
 			ei (_ display>5) {
 				huge modes[]={ PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_CSource };
-				if (!savestream(self,stdout,modes[_ display-6]))
+				if (!savestream(self,stdout,modes[_ display-6]|sorted))
 					Quit_("Error: %s",OError());
 				}
-			else PList_Diag2Level(_ plist,stdout,_ printlevel);
+			else PList_ShortJson(_ plist,stdout,_ printlevel,_ printarray,sorted!=0);
 			}
 		}
 
@@ -264,7 +290,7 @@ void abouto() {
 
 	static void loadfile(Self self,char *file) {
 		if (_ verbose) Msg_("Loading: %s",file);
-		freeO(_ plist);    _ plist=CodaAny_Load(file,inflags(self));
+		freeO(_ plist);    _ plist=CodaAny_Load(file,loadflags(self,file));
 		if (!_ plist) Quit_("*** can't load file(%s) [%s].",file,OError());
 						   _ filemode=PList_lastLoadType();
 		freeO(_ filename); _ filename=Char_Value(file);
@@ -275,13 +301,16 @@ void abouto() {
 			if (_ verbose) Msg_("Loading: %s","<stdin>");
 			_ stdinData=stdin_read();
 			}
-		freeO(_ plist); _ plist=CodaAny_FromBlock(sizeO(_ stdinData),_ stdinData,inflags(self));
+		freeO(_ plist); _ plist=CodaAny_FromBlock(sizeO(_ stdinData),_ stdinData,loadflags(self,0));
 		if (!_ plist) Quit_("*** can't load file(%s) [%s].","<stdin>",OError());
 		                   _ filemode=PList_lastLoadType();
 		freeO(_ filename); _ filename=Os("stdin.clist");
 		}
 
  int main(int argc,char **args) {
+	#if _WIN32
+		_setmode(_fileno(stdin),_O_BINARY); _setmode(_fileno(stdout),_O_BINARY);
+	#endif
 	if (argc==1) { about(); return(0); }
 
 	Self self=alocS(sizeat(Self));
@@ -312,6 +341,12 @@ void abouto() {
 			_ printlevel=cs_toInt4(arg+3);
 			if (_ printlevel<0 || _ printlevel>100) _ printlevel=10;
 			}
+		ei (cs_prefix("-l:",arg)) {
+			char *cp=arg+3;
+			if (!*cp || cs_length(cp)>9) Quit_("*** bad number of items(%s)?",arg);
+			for(int k=0;cp[k];++k) if (cp[k]<'0' || cp[k]>'9') Quit_("*** bad number of items(%s)?",arg);
+			_ printarray=cs_toInt4(cp);
+			}
 		ei (cs_prefix("-S",arg)) { _ savemode=cs_toHuge(arg+2); }
 		ei (cs_prefix("-D",arg)) { _ datamode=cs_toHuge(arg+2); }
 
@@ -321,10 +356,14 @@ void abouto() {
 		ei (cs_exact("+xhead",arg))     _ savemode &= ~(PLIST_NoEncoding|PLIST_NoDoctype);
 		ei (cs_exact("-xml1",arg))      _ savemode |=  PLIST_NL4Leafs;
 		ei (cs_exact("+xml1",arg))      _ savemode &= ~PLIST_NL4Leafs;
-		ei (cs_exact("-unsorted",arg))  _ savemode |=  PLIST_UnsortedDict;
-		ei (cs_exact("+unsorted",arg))  _ savemode &= ~PLIST_UnsortedDict;
+		ei (cs_exact("-sorted",arg))    _ savemode |=  PLIST_SortKeys;
+		ei (cs_exact("+sorted",arg))    _ savemode &= ~PLIST_SortKeys;
 		ei (cs_exact("-strict",arg))    _ savemode |=  PLIST_Strict;
 		ei (cs_exact("+strict",arg))    _ savemode &= ~PLIST_Strict;
+		ei (cs_exact("-ini",arg))       _ ini=1;
+		ei (cs_exact("+ini",arg))       _ ini=0;
+		ei (cs_exact("-typed",arg))     _ savemode |=  INI_Typed;
+		ei (cs_exact("+typed",arg))     _ savemode &= ~INI_Typed;
 		ei (cs_exact("-noes",arg))      _ savemode |=  JSON_NoEscapeSlash;
 		ei (cs_exact("+noes",arg))      _ savemode &= ~JSON_NoEscapeSlash;
 
@@ -362,6 +401,7 @@ void abouto() {
 		ei (cs_exact("-dt",arg)) _ display=7;
 		ei (cs_exact("-dx",arg)) _ display=8;
 		ei (cs_exact("-ds",arg)) _ display=9;
+		ei (cs_exact("-dl",arg)) _ display=10;
 
 		ei (cs_exact("-n",arg))  printf("\n");
 		ei (cs_exact("-",arg))   loadstdin(self);
@@ -466,7 +506,7 @@ void abouto() {
 			cleanO Char file=Char_Value(str);
 			int pos=cc_pos(':',file); char *cp=0;
 				if (pos!=EOF) { file[pos]=0; cp=file+pos+1; }
-			cleanO Obj pl2=CodaAny_Load(file,inflags(self));
+			cleanO Obj pl2=CodaAny_Load(file,loadflags(self,file));
 			if (!pl2) Quit_("*** can't load secondary file(%s) [%s].",file,OError());
 			if (!cp) obj=keepO(pl2);
 			  else {
@@ -537,6 +577,8 @@ void abouto() {
 		Obj where=getwhere(list,0,_ plist,temp);
 		Char last=Array_sub(list,nel-1);
 		if (isa_(where,Dictionary)) {
+			if (_ verbose && !obj)
+				Msg_("--- null adds no key(%s) to a dictionary, use jsonnull ---",last);
 			Dict_take(where,last,obj);
 			}
 		ei (isa_(where,Array)) {
@@ -553,7 +595,6 @@ void abouto() {
 		ei (isa_(where,Keyword)) {
 			if (!cs_exact("0",last)) Quit_("*** Keyword index is not '0'(%s).",last);
 			Keyword kkk=where;
-				keepO(obj);
 				freeO(kkk->item); kkk->item=obj;
 			}
 		else Quit_("*** assignment ref is not a container: dict,array,keyword(%s).",temp);
@@ -635,24 +676,24 @@ Char obj_FromString(Obj obj,char *string) {
 
 		 Char Dictionary_get_name(Dictionary self);
 		 Char Array_get_name(Array self);
-	static void plistPrint1(void* container,FILE *os,int indent,int maxlevel) ;
-	static void* printItem(void *obj,FILE *os,int isArray,int indent,int maxlevel) {
+	static void plistPrint1(void* container,FILE *os,int indent,int maxlevel,bool sorted) ;
+	static void* printItem(void *obj,FILE *os,int isArray,int indent,int maxlevel,bool sorted) {
 		if (isa_(obj,Dictionary)) {
 			Char name=Dictionary_get_name(obj); if (!name) name="";
 			fprintf(os,"<%s[%d]>%s\n","dict",Dictionary_get_count(obj),name);
-			if (indent+1<maxlevel) plistPrint1(obj,os,indent+1,maxlevel);
+			if (indent+1<maxlevel) plistPrint1(obj,os,indent+1,maxlevel,sorted);
 			}
 		ei (isa_(obj,Array)) {
 			Char name=Array_get_name(obj); if (!name) name="";
 			if (Array_isaSet(obj)) name="CF$Set";
 			fprintf(os,"<%s[%d]>%s\n","array",Array_get_count(obj),name);
-			if (indent+1<maxlevel) plistPrint1(obj,os,indent+1,maxlevel);
+			if (indent+1<maxlevel) plistPrint1(obj,os,indent+1,maxlevel,sorted);
 			}
 		else printLeaf(obj,os);
 		return("OK");
 		}
 
-	static void plistPrint1(void* container,FILE *os,int indent,int maxlevel) {
+	static void plistPrint1(void* container,FILE *os,int indent,int maxlevel,bool sorted) {
 		int isDict =isa_(container,Dictionary);
 		int isArray=isa_(container,Array);
 		if (!isDict && !isArray) { indentos(os,indent); printLeaf(container,os); return; }
@@ -662,25 +703,196 @@ Char obj_FromString(Obj obj,char *string) {
 			for(int j=0;j<nel;++j) {
 				indentos(os,indent);
 				void *obj=Array_subInt(container,j);
-				printItem(obj,os,isArray,indent,maxlevel);
+				printItem(obj,os,isArray,indent,maxlevel,sorted);
 				}
 			}
 		else	{
 			int nel=Dictionary_count(container);
 			cleanC Pointer vector=Dictionary_AllKeysC(container);
-			pointer_sort2(vector,nel,strcmp);
+			if (sorted) pointer_sort2(vector,nel,strcmp);
 			for(int j=0;j<nel;++j) { char *cp=vector[j];
 				indentos(os,indent);
 				fprintf(os,"%s=",cp);
 				Obj obj=Dictionary_subKey(container,cp);
 				if (!obj) Quit_("%s; can't find key?",__func__);
-				printItem(obj,os,isArray,indent,maxlevel);
+				printItem(obj,os,isArray,indent,maxlevel,sorted);
 				}
 			}
 		}
 
-void PList_Diag2Level(Obj list,FILE *os,int maxlevel) {
-	plistPrint1(list,os,0,maxlevel);
+void PList_Diag2Level2(Obj list,FILE *os,int maxlevel,bool sorted) {
+	plistPrint1(list,os,0,maxlevel,sorted);
+	}
+
+	enum { SHOW_STRING=60, SHOW_BASE64=20, SHOW_KEYS=50, SHOW_LEVELS=10, SHOW_LINE=80,
+		SHOW_ALL=0x7FFFFFFF, SHOW_ALLLEVELS=100 };
+
+	typedef struct Show_ {
+		FILE *os;
+		int  maxstring,maxdata,maxkeys,maxitems,maxlevel;
+		bool sorted;
+		} *Show;
+
+	static int showChar(int cc,FILE *os) {
+		static char from[]="\"\\\n\t\r\f\b", to[]="\"\\ntrfb";
+		char *ee=(cc ? strchr(from,cc) : 0);
+		if (ee)      return fprintf(os,"\\%c",to[ee-from]);
+		if (cc<32)   return fprintf(os,"\\u%04X",cc);
+		return fputc(cc,os);
+		}
+
+	static void showString(Show self,char *str,bool top) {
+		int faults=0,total=uc_scan(str,-1,-1,0,&faults);
+		if (faults) {
+			fprintf(_ os,"<not UTF-8 \"");
+			int size=cs_length(str),nn=(size>_ maxstring ? _ maxstring : size);
+			for(int j=0;j<nn;++j) { int cc=str[j]&0xFF;
+				if (cc<0x80) showChar(cc,_ os); else fprintf(_ os,"\\x%02X",cc);
+				}
+			fprintf(_ os,"\"");
+			if (nn<size) fprintf(_ os,"... %d more bytes",size-nn);
+			fprintf(_ os,">");
+			return;
+			}
+		bool cut=(total>_ maxstring);
+		int bytes=(cut ? uc_count(str,_ maxstring) : cs_length(str));
+		if (cut && top) fprintf(_ os,"<");
+		fprintf(_ os,"\"");
+		for(int j=0;j<bytes;++j) {
+			if (0==strncmp(str+j,"\xF4\x8F\xBF\xBF",4)) { fprintf(_ os,"\\u0000"); j+=3; }
+			else showChar(str[j]&0xFF,_ os);
+			}
+		fprintf(_ os,"\"");
+		if (cut) fprintf(_ os,"... %d more%s",total-_ maxstring,(top?">":""));
+		}
+
+	static void showData(Show self,Data data) {
+		enum { CHUNK=48 };
+		int size=sizeO(data);
+		bool cut=(size>_ maxdata);
+		int nn=(cut ? _ maxdata : size);
+		fprintf(_ os,"{\"CF$Data\":\"");
+		for(int j=0;j<nn;j+=CHUNK) {
+			char buf[CHUNK*2];
+			int len=Data_base64encode(buf,sizeof(buf),(char *)data+j,(nn-j<CHUNK ? nn-j : CHUNK),1);
+			fprintf(_ os,"%.*s",len,buf);
+			}
+		fprintf(_ os,"\"");
+		if (cut) fprintf(_ os,"... %d bytes",size);
+		fprintf(_ os,"}");
+		}
+
+	static Char showNumber(Obj obj) {
+		if (!obj || isa_JsonNull(obj)) return Char_Value("null");
+		if (isa_(obj,HugeUID)) return(0);
+		if (isa_(obj,Bool) || isa_(obj,Huge)) return obj_ToString(obj);
+		if (isa_(obj,Real)) {
+			double value=*(Real)obj; char buf[64];
+			if (value-value!=0) return(0);
+			for(int j=15;j<=17;++j) {
+				coda_snprintf(buf,sizeof(buf),"%.*g",j,value);
+				if (coda_strtod(buf,0)==value) break;
+				}
+			return Char_Value(buf);
+			}
+		return(0);
+		}
+
+	static void showItem(Show self,Obj obj,int level) ;
+
+	static void showLeaf(Show self,Obj obj,int level) {
+		cleanO Char number=showNumber(obj);
+		if (number) fprintf(_ os,"%s",number);
+		ei (isa_(obj,HugeUID))    fprintf(_ os,"{\"CF$UID\":%lld}",*(HugeUID)obj);
+		ei (isa_(obj,DateString)) fprintf(_ os,"{\"CF$Date\":\"%s\"}",(char *)obj);
+		ei (isa_(obj,Char))       showString(self,obj,level==0);
+		ei (isa_(obj,Data))       showData(self,obj);
+		ei (isa_(obj,Real))       fprintf(_ os,"<Real %g>",*(Real)obj);
+		ei (isa_(obj,Float))      fprintf(_ os,"<Float %.9g>",*(Float)obj);
+		ei (isa_(obj,Keyword)) {
+			fprintf(_ os,"<Keyword ");
+			showString(self,((Keyword)obj)->word,0);
+			fprintf(_ os," : ");
+			if (level<_ maxlevel) showItem(self,((Keyword)obj)->item,level+1);
+			else fprintf(_ os,"...");
+			fprintf(_ os,">");
+			}
+		else fprintf(_ os,"<%s>",kindO(obj));
+		}
+
+	static void showIndent(Show self,int level) { fprintf(_ os,"\n%*s",level*2,""); }
+
+	static bool showOnOneLine(Array array,int nshow) {
+		int width=0;
+		for(int j=0;j<nshow;++j) {
+			cleanO Char number=showNumber(Array_subInt(array,j));
+			if (!number) return(0);
+			width+=cs_length(number)+2;
+			if (width>SHOW_LINE) return(0);
+			}
+		return(1);
+		}
+
+	static void showArray(Show self,Array array,int level) {
+		int nel=Array_count(array);
+		if (!nel) { fprintf(_ os,"[]"); return; }
+		if (level>=_ maxlevel) { fprintf(_ os,"[... %d item%s]",nel,(nel==1?"":"s")); return; }
+		int nshow=(nel>_ maxitems ? _ maxitems : nel);
+		bool line=showOnOneLine(array,nshow);
+		fprintf(_ os,"[");
+		for(int j=0;j<nshow;++j) {
+			if (j) fprintf(_ os,(line?", ":","));
+			if (!line) showIndent(self,level+1);
+			showItem(self,Array_subInt(array,j),level+1);
+			}
+		if (nshow<nel) {
+			fprintf(_ os,(line?", ":","));
+			if (!line) showIndent(self,level+1);
+			fprintf(_ os,"... %d more",nel-nshow);
+			}
+		if (!line) showIndent(self,level);
+		fprintf(_ os,"]");
+		}
+
+	static void showDict(Show self,Dictionary dict,int level) {
+		int nel=Dictionary_count(dict);
+		if (!nel) { fprintf(_ os,"{}"); return; }
+		if (level>=_ maxlevel) { fprintf(_ os,"{... %d key%s}",nel,(nel==1?"":"s")); return; }
+		int nshow=(nel>_ maxkeys ? _ maxkeys : nel);
+		cleanC Pointer vector=Dictionary_AllKeysC(dict);
+		if (_ sorted) pointer_sort2(vector,nel,strcmp);
+		fprintf(_ os,"{");
+		for(int j=0;j<nshow;++j) { char *cp=vector[j];
+			if (j) fprintf(_ os,",");
+			showIndent(self,level+1);
+			showString(self,cp,0);
+			fprintf(_ os," : ");
+			showItem(self,Dictionary_subKey(dict,cp),level+1);
+			}
+		if (nshow<nel) {
+			fprintf(_ os,",");
+			showIndent(self,level+1);
+			fprintf(_ os,"... %d more",nel-nshow);
+			}
+		showIndent(self,level);
+		fprintf(_ os,"}");
+		}
+
+	static void showItem(Show self,Obj obj,int level) {
+		if (isa_(obj,Dictionary)) showDict(self,obj,level);
+		ei (isa_(obj,Array))      showArray(self,obj,level);
+		else                      showLeaf(self,obj,level);
+		}
+
+void PList_ShortJson(Obj list,FILE *os,int maxlevel,int maxarray,bool sorted) {
+	struct Show_ show={ os, SHOW_STRING, SHOW_BASE64/4*3, SHOW_KEYS, maxarray, SHOW_LEVELS, sorted };
+	if (!maxarray) {
+		show.maxstring=show.maxdata=show.maxkeys=show.maxitems=SHOW_ALL;
+		show.maxlevel=SHOW_ALLLEVELS;
+		}
+	if (maxlevel>=0) show.maxlevel=(maxlevel<1 ? 1 : maxlevel);
+	showItem(&show,list,0);
+	fprintf(os,"\n");
 	}
 
 Data stdin_read() {
@@ -692,7 +904,7 @@ Data stdin_read() {
 		char buffer[4096];
 		int ret=file_read(stdin,buffer,sizeof(buffer));
 		if (ret<1) break;
-		obj_(oWrite,fff,buffer,ret);
+		if (obj_(oWrite,fff,buffer,ret)<0) break;
 		}
 
 	Data data=FileMem_ToData(fff);

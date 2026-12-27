@@ -1,8 +1,8 @@
 # Apple, Linux, Windows (has install issues) # 09/20/2026
 
-VERSION = 4.3
+VERSION = 4.4
 MAJOR   = 4
-COMPAT  = 4.3
+COMPAT  = 4.4
 
 LIBS = -lcoda-c
 

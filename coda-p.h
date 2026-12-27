@@ -1,5 +1,5 @@
 #pragma once
-/* www.coda-c.com  coda-p.h  Version 4.3
+/* www.coda-c.com  coda-p.h  Version 4.4
 
 Copyright (C) 2026 Stephen M. Jones
 
@@ -44,12 +44,14 @@ enum {
 	PLIST_Toml         = 1ULL<< 5,
 	PLIST_NextStep     = 1ULL<< 6,
 	PLIST_CSource      = 1ULL<< 7,
+	PLIST_INI          = 1ULL<< 8,
 	PLIST_FORMATS      = 0xFFFFULL,
 
 	PLIST_Strict       = 1ULL<<16,
 	PLIST_NoTrailing   = 1ULL<<17,
-	PLIST_UnsortedDict = 1ULL<<18,
+	PLIST_UnsortedDict = 1ULL<<18, /* deprecate 12/26/2026 will do nothing. */
 	JSON_Pretty        = 1ULL<<19,
+	PLIST_SortKeys     = 1ULL<<20,
 	PLIST_Stricter     = ( PLIST_Strict | PLIST_NoTrailing ),
 	PLIST_COMMON       = 0xFFULL<<16,
 
@@ -71,21 +73,22 @@ enum {
 	PLIST_BINOPTS      = 0xFULL<<40,
 
 	PLIST_ObjectStream = 1ULL<<44,
+	INI_Typed          = 1ULL<<45,
 	PLIST_OTHEROPTS    = 0x7FULL<<44,
 
 	PLIST_ChunkShift   = 51,
 	PLIST_ChunkMask    = 0xFFFULL<<51,
 
-	PLIST_ITUNES       = ( PLIST_UnsortedDict | PLIST_AddComputer | PLIST_Amp38 ),
+	PLIST_ITUNES       = ( PLIST_AddComputer | PLIST_Amp38 ),
 
 	PLIST_KNOWN        = ( PLIST_Coda_C | PLIST_Apple | PLIST_Binary | PLIST_Json
-	                     | PLIST_Yaml | PLIST_Toml | PLIST_NextStep | PLIST_CSource
-	                     | PLIST_Strict | PLIST_NoTrailing | PLIST_UnsortedDict | JSON_Pretty
+	                     | PLIST_Yaml | PLIST_Toml | PLIST_NextStep | PLIST_CSource | PLIST_INI
+	                     | PLIST_Strict | PLIST_NoTrailing | PLIST_UnsortedDict | JSON_Pretty | PLIST_SortKeys
 	                     | PLIST_NL4Leafs | PLIST_AddComputer | PLIST_Amp38
 	                     | PLIST_NoEncoding | PLIST_NoDoctype | PLIST_NoPVersion
 	                     | JSON_HTML | JSON_NoEscapeSlash | JSON5_NoEscLF
 	                     | BINARY_NoComp | BINARY_MaxComp
-	                     | PLIST_ObjectStream
+	                     | PLIST_ObjectStream | INI_Typed
 	                     | PLIST_ChunkMask ),
 	};
 
@@ -192,6 +195,8 @@ Obj CodaAny_FromBlock(int count,pointer block,uhuge flags);
 Obj CodaAny_Load(char *file,uhuge flags);
 Obj CodaAny_toStream(Obj stream,Obj container,uhuge flags);
 Obj CodaAny_save(char *file,Obj cntr,uhuge flags);
+Obj INI_FromBlock(int count,pointer block,uhuge flags);
+Obj INI_Load(char *file,uhuge flags);
 Obj NextStep_toStream(Obj stream,Obj container,uhuge flags);
 Obj NextStep_save(char *file,Obj cntr,uhuge flags);
 Obj NextStep_FromBlock(int count,pointer block,uhuge flags);
@@ -232,7 +237,7 @@ Char ToInfo(Obj obj);
 void CodaInfoValue(char *var,Char $CONSUMED value);
 void CodaEqualsValue(char *var,Char $CONSUMED value);
 
-#if CODA_C_RAW
+#if CODA_C_RAW & 1
 	typedef pointer (*UcEncoder)(pointer ptr,int4 value,pointer context);
 int u2_codes(pointer u2str);
 int u2_count(pointer u2str,int codes);
@@ -296,11 +301,11 @@ void cs_trim(char *str);
 huge file_size(char *path);
 huge file_time(char *path);
 int file_typeCode(char *path,bool reportlinks);
+#endif
 
-	#if CODA_C_RAW==1 && (_WIN32 || __APPLE__ || __linux__) /* CODA_C_RAW==2 SUPRESS */
+#if !(CODA_C_RAW & 2) && (_WIN32 || __APPLE__ || __linux__) /* CODA_C_RAW==2 SUPRESS */
 	#include <stdlib.h>
 	$DEPRECATED double strtod(const char *str,char **end);
 	$DEPRECATED float  strtof(const char *str,char **end);
-	#endif
-
 #endif
+

@@ -1,9 +1,9 @@
-.Dd December 24, 2026
+.Dd December 26, 2026
 .Dt CODA-LIST "" "Coda-P"
 .Os Multiplatform
 .Sh NAME
 .Nm coda-list
-.Nd property list utility (Version 4.3)
+.Nd property list utility (Version 4.4)
 .Sh SYNOPSIS
 .Nm
 .Op option/file ...
@@ -26,7 +26,7 @@ Show Copyright (c) information.
 .El
 .Pp
 The program works on a single plist and keeps track of a \fIPLIST\fR, \fIFILENAME\fR, \fIFORMAT\fR,
-and will default to printing the plist, in terse format, if it was not written to a file.
+and will default to displaying the plist, as JSON with long items cut, if it was not written to a file.
 Upon startup the \fIFILENAME\fR is "new.clist",
 the \fIFORMAT\fR is Coda-C-XML, and the \fIPLIST\fR is an empty Dictionary.
 .Pp
@@ -34,21 +34,24 @@ the \fIFORMAT\fR is Coda-C-XML, and the \fIPLIST\fR is an empty Dictionary.
 \0\0\0Load the specified file, setting: \fIPLIST\fR, \fIFILENAME\fR, and \fIFORMAT\fR.
 Use "-" for <stdin>.
 The format is found from the contents: Coda-C XML, Apple XML, Binary, JSON, YAML, TOML or NeXTSTEP text.
+A file whose name ends in ".ini" is loaded as INI, see -ini. INI cannot be saved, so choose another format before -w.
 .Pp
 When the program finishes runing the arguments, a version of the \fIPLIST\fR may be printed.
 .Bl -tag -width "helpxx"
 .It Fl d
 No display at end of arguments.
 .It Fl dn
-Display at end of arguments (terse).
+Display at end of arguments, as JSON with long items cut.
 .It Fl dw
-Display at end of arguments, if not written (terse).
+The same, if not written (default).
+.It Fl dl
+Display a list with object types at end of arguments. This was the default before version 4.4.
 .It Fl da
 Display Apple XML at end of arguments (-xhead).
 .It Fl dc
 Display Coda-C XML at end of arguments (-xhead).
 .It Fl dj
-Display JSON at end of arguments (-pretty,-noes).
+Display JSON at end of arguments, never cut (-pretty,-noes).
 .It Fl dy
 Display YAML at end of arguments.
 .It Fl dt
@@ -57,7 +60,17 @@ Display TOML at end of arguments.
 Display NeXTSTEP text at end of arguments.
 .It Fl ds
 Display C source at end of arguments.
+.It Fl l:\fIN\fR
+Show the first N items of an array for -dn and -dw (default 10). -l:0 cuts nothing, down to 100 levels.
+.It Fl p:\fIN\fR
+Show N levels for -dn, -dw and -dl, up to 100 (default 10).
 .El
+.Pp
+The default display cuts strings and keys after 60 characters, data after 20 base64 characters, arrays after 10 items,
+dictionaries after 50 keys and nesting after 10 levels. The cut place says how much is missing.
+The "..." is outside the quotes, so output with something cut is not JSON and does not load. Output with nothing cut is JSON.
+What JSON cannot hold is shown in <>, such as <Float 1.5>, and does not load either.
+For scripts use -dj, which never cuts.
 .Pp
 Note: A PList composed of a single data leaf will write raw data, except as C source.
 To change the output encoding part of \fIFORMAT\fR use the following:
@@ -92,14 +105,20 @@ Add spaces and new lines to JSON. (+pretty)
 Do not Output XML Headers. (+xhead)
 .It Fl xml1
 Add new lines for leafs in XML. (+xml1)
-.It Fl unsorted
-Unsorted Dictionary keys. (+unsorted)
+.It Fl sorted
+Sort Dictionary keys, in files and in the display. By default they keep their order. (+sorted)
 .It Fl noes
 Do not escape slashes in JSON. (+noes)
 .It Fl html
 Escape a slash in JSON only after "<". (+html)
 .It Fl strict
-No JSON conversions for <uid>, <date>, & <data>. (+strict, input/output)
+Follow each format's standard. JSON5 input, duplicate keys in XML and YAML, and other extras are errors,
+and <uid>, <date>, & <data> are not converted to and from CF$ dictionaries in JSON. (+strict, input/output)
+.It Fl ini
+Load the files that follow, and <stdin>, as INI, whatever their names are. INI looks like TOML, so it is not found from the contents.
+"+ini" never loads INI, also not from a name that ends in ".ini".
+.It Fl typed
+In INI, load a value that is plainly a number, true or false as that type. By default every value is a string. (+typed, input)
 .It Fl nocomp
 Do not compress binary output. (+nocomp)
 .It Fl maxcomp
@@ -150,8 +169,8 @@ The current list of \fIObjects\fR follows:
 	\fBarray\fR
 	\fBtrue\fR
 	\fBfalse\fR
-	\fBnull\fR  (arrays allow nulls, but not for all formats)
-	\fBjsonnull\fR  (placeholder for dictionary JSON null)
+	\fBnull\fR  (for arrays, but not for all formats; adds nothing to a dictionary)
+	\fBjsonnull\fR  (a null in a dictionary)
 	\fBstring:\fR\fIGreen_Tea\fR
 	\fBint:\fR\fI12345\fR  (or integer:)
 	\fBuid:\fR\fI12345\fR  (CF$UID)
@@ -180,6 +199,8 @@ The current list of \fIObjects\fR follows:
 	coda-list FILE -ea -w # convert FILE to Apple XML format
 .sp 0
 	coda-list FILE -ey -w:out.yaml # convert FILE to YAML format
+.sp 0
+	coda-list old.ini -ej -w:new.json # convert an INI file to JSON
 .sp 0
 	coda-list FILE -es -w:settings.c # make C source with settings_plist()
 .sp
@@ -216,9 +237,25 @@ Note:  Most JSON strings should be single quoted in the shell to prevent alterat
 .sp
 	Produces: [[99],88]    # "-" for an output file goes to <stdout>
 .sp
-The default is that at the end of processing, if the file was not written, you get a terse report of the contents.
+The default is that at the end of processing, if the file was not written, the contents are displayed as JSON, with long items cut.
 .sp
 	coda-list +/='[[]]' +/0/+=99 +/+=88  ## Displays:
+.sp 0
+[
+.sp 0
+  [99],
+.sp 0
+  88
+.sp 0
+]
+.sp
+	coda-list +/='[1,2,3,4,5,6,7,8,9,10,11,12]'  ## Displays:
+.sp 0
+[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ... 2 more]
+.sp
+Use "-dl" to see the types of the objects.
+.sp
+	coda-list +/='[[]]' +/0/+=99 +/+=88 -dl  ## Displays:
 .sp 0
 <array[1]>
 .sp 0

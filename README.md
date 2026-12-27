@@ -1,6 +1,8 @@
 # Coda-P
 Coda-C Property List Library
+
 [![tests](https://github.com/actguru/Coda-P/actions/workflows/test.yml/badge.svg)](https://github.com/actguru/Coda-P/actions/workflows/test.yml)
+
 ## ⭐️ The Coda-C Property List Library ⭐️
 
 This library provides a classed system of objects that model the Apple Property List or 'plist'.
@@ -15,6 +17,7 @@ Plists are easy to create and modify programmatically, and even easier to save a
 * Supports JSON, and allows JSON5 input
 * Supports Binary Property List serialization
 * Supports YAML, TOML and NeXTSTEP (OpenStep) text, as Xcode writes it
+* Reads INI files, with every value a string or with numbers and booleans converted (`INI_Typed`)
 * Writes a property list as C source: a function that makes it
 * Numbers are read and written the same way in every locale
 * Native C object types.
@@ -35,13 +38,16 @@ You need a modern C compiler.  Testing has been done for 64-bit Apple and Linux 
 A Makefile is provided to install the dynamic library, headers, and 'coda-list' in /usr/local or /usr for Linux.
 Note:  For Linux, "sudo ldconfig" should be run after "sudo make install".
 
-Windows support is experimental.  There is nothing to install: put `coda-c.c`, `coda-c.h`, `coda-p.c` and `coda-p.h` next to
+Windows support is experimental, and Coda-P needs Windows 10 or later.  There is nothing to install: put `coda-c.c`, `coda-c.h`, `coda-p.c` and `coda-p.h` next to
 your program and compile them together with MinGW-w64 gcc or clang:
 
     gcc -std=gnu17 -I. prog.c coda-c.c coda-p.c -o prog.exe
 
-It has been compiled for 64-bit Windows, but not yet run there.  Microsoft's `cl` compiler does not have the GNU C extensions Coda-C needs.
-`make install` and the tests are for macOS and Linux.
+The compiler must use the current Windows C runtime, UCRT.  A MinGW-w64 compiler for the older `msvcrt.dll`
+stops with an error; in MSYS2, use the UCRT64 environment, not MINGW64.  Microsoft's `cl` compiler does not have the GNU C extensions Coda-C needs.
+`make install` is for macOS and Linux.  The tests also run on Windows, in an [MSYS2](https://www.msys2.org) UCRT64 shell.
+File names, and the arguments of `coda-list`, are in the code page of the system on Windows, which is mostly not UTF-8.
+So put text with other than ASCII letters in a file, not on the command line of `coda-list`.
 
 The tests need a copy of the Coda-C **source** (`coda-c.c` and `coda-c.h`), not just the installed library, because they compile
 it together with `coda-p.c` using the sanitizers.  Point `CODAC` at that folder (the default is `../../Coda-C`) and run `make` in the `test` folder:
@@ -56,7 +62,7 @@ The tests build with AddressSanitizer and UBSan.  See [test/README.md](test/READ
 
 The man pages are generated from `coda-p.h` and `man/entries.txt`.  In the `man` folder, `make man` rebuilds them,
 `make check` verifies they are current, and `make install` installs them.  `make man-raw` builds the pages for the
-opt-in functions that need `CODA_C_RAW` defined before `coda-p.h` is included.
+opt-in functions that need `CODA_C_RAW` defined as 1 before `coda-p.h` is included.
 
 ## 🟣 Links
 
@@ -92,7 +98,8 @@ opt-in functions that need `CODA_C_RAW` defined before `coda-p.h` is included.
 3. NeXTSTEP text has only strings, data, arrays and dictionaries: numbers, dates and booleans are saved as text and load as strings.
 4. An escaped NUL, such as "\\0", is refused.  A U+10FFFF is an ordinary character here; only JSON uses it for a NUL.
 5. Comments, and YAML anchors, are not kept.
-6. C source can only be saved.
+6. C source can only be saved, and INI (new in 4.4) only loaded.
+7. INI is never detected.  Use `INI_Load`, or `PLIST_INI` with `CodaAny_Load`.
 
 See [docs/FORMATS.md](docs/FORMATS.md).
 

@@ -3,7 +3,83 @@
 
 ============================================================
 
-## 4.3 (2026-12-25) CURRENT VERSION
+## 4.4 (2026-12-27) CURRENT VERSION
+
+### 🔴 Dictionary keys are no longer sorted by default
+
+- **Every format now writes dictionary keys in the order they were added.** For a loaded file that is the order in the file, so loading and saving no longer moves keys around. Before 4.4 keys were sorted unless `PLIST_UnsortedDict` was set
+- **If your code relies on sorted output, add `PLIST_SortKeys`** (new, bit 20), for example where saved files are compared byte by byte. The compiler cannot warn about this. The data is the same; only the order of the keys differs
+- `PLIST_UnsortedDict` is deprecated and does nothing. Code that uses it still compiles, and programs built with an older version still work. If both flags are set, the keys are sorted
+- `PLIST_ITUNES` no longer includes `PLIST_UnsortedDict`. Its output is the same
+- TOML still writes the plain values of a table before the tables in it
+- `coda-list`: `-sorted` sorts the keys, in files and in every display, and `+sorted` turns that off. **`-unsorted` and `+unsorted` are removed**, so a script that uses them stops with "unknown argument": delete them there. The displays, which were always sorted, now show the plist's own order
+
+### 🔴 strtod and strtof give a deprecation warning
+
+- **Every program that includes `coda-p.h` now gets a warning where it calls `strtod` or `strtof`**, because they follow the program's locale. Before 4.4 only code that defined `CODA_C_RAW` as 1 did. Define `CODA_C_RAW` as 2 to turn the warning off
+- `CODA_C_RAW` is now made of bits: 1 declares the helpers, such as `coda_strtod`, and 2 turns the warning off. **Code that defines it as 2 to get the helpers without the warning must now use 3**
+
+### 🟢 INI files
+
+- New `INI_FromBlock` and `INI_Load` load INI files. There is no writer, because INI has no standard. Saving with `PLIST_INI` is an error
+- **Every value is a string.** With the new flag `INI_Typed` (bit 45) a value that is plainly a number, `true` or `false` becomes a `Huge`, `Real` or `Bool`. `01234`, `yes` and values in quotes stay strings
+- `CodaAny_Load` never guesses INI, because most INI files look like TOML. It reads INI when the new `PLIST_INI` (bit 8) is the only format flag
+- `coda-list` loads a file whose name ends in `.ini` as INI, or any file after `-ini`. `-typed` converts numbers and booleans. **A `.ini` file with other contents, such as TOML, now needs `+ini` before it**
+- [docs/FORMATS.md](docs/FORMATS.md#ini) has the rules
+
+### 🟢 coda-list shows JSON
+
+- `coda-list` displays JSON at the end by default, with long items cut: strings after 60 characters, data after 20 base64 characters, arrays after 10 items, dictionaries after 50 keys, and nesting after 10 levels. The cut place says how much is missing, as in `[1, 2, 3, ... 9997 more]`
+- **Scripts that read the old default output will see a change.** `-dl` displays the old list, with types such as `<huge>` and `<real>`
+- Cut output does not load, so `coda-list a.plist > b.json` can't lose data without an error later. If nothing is cut the output is JSON that loads again. What JSON can't hold is shown in `<>`, such as `<Float 1.5>`, and does not load either
+- `-l:20` shows 20 items of each array, and `-l:0` cuts nothing. `-p:N`, the number of levels, is now in the help
+- `-dj` is as before: all of the plist as JSON, never cut
+
+### 🟢 Crashes and memory
+
+- The XML loader no longer crashes on a bad escape, such as `&bad;`, in a string or key of over 4,096 bytes. The error message read past a buffer; for shorter strings it could show stray bytes
+- Saving stops as soon as the output passes 16 MiB. All of it was built in memory first, so a 1 MB binary plist could use up all memory and end the program
+- A `FileMem` holds at most 16 MiB. A write past that fails with "output is over the limit", and `FileMem_ToData` then returns an error, not the part that fits
+- The JSON and XML loaders stop at 1,048,576 nodes, as the other loaders do. A 16 MB JSON file could take 2.5 GB of memory
+- Loading deeply nested XML dictionaries needs much less stack: it took 4 KB more for each level, which could crash a thread with a small stack
+- `CodaP_FromBlock` with a `NULL` block is an error. It crashed
+- The docs say that a thread should call `OErrorSet(NULL)` before it ends, which frees its last error
+
+### 🟢 Data and loading
+
+- Whatever nesting a format can save, it can load again. Binary could save one level more than it loads, and so could JSON with an empty container at the deepest level
+- A dictionary such as `{ "CF$Date" : "tomorrow" }` or `{ "CF$Data" : "hello!" }`, whose text is not a date or base64, loads as an ordinary dictionary from JSON, YAML, TOML and NeXTSTEP text. It could be saved, but then the whole file failed to load
+- An `<integer>` in XML needs a digit after its sign. `+ -5` loaded as 18446744073709551611, and `-` followed by a space as 0. White space between the sign and the digits is still allowed, as in Apple's loader
+- -9223372036854775808 loads from text as one 64-bit `Huge`, and is 8 bytes in a binary plist. It was a 128-bit one
+- The `CodaAny_` loaders and `CodaAny_Detect` find YAML when the first key has an apostrophe, as in `don't: 1`
+- `{ CF$Null : false }` in XML loads as a dictionary. It loaded as null
+- The XML loader takes any valid `<?xml ...?>` line for version 1.0 in UTF-8: with single quotes, extra white space, no encoding, or `standalone`. `UTF-8` can be in any case, but `standalone` must be lowercase `yes` or `no`
+
+### 🟢 Examples
+
+- Nine new programs in `examples/`: `build`, `convert`, `csource`, `datesdata`, `formats`, `inmemory`, `launches`, `settings` and `walk`. [docs/QUICKSTART.md](docs/QUICKSTART.md#examples) lists them
+
+### 🟢 Windows
+
+- **Coda-P needs Windows 10 or later**, and a compiler that uses the current Windows C runtime, UCRT. With the older `msvcrt.dll`, `coda-p.c` stops with an `#error`; it did not link there before
+- Every NaN `Real` is saved in XML as `nan` or `-nan`, as on Linux. Some, such as the result of `0.0/0.0`, were saved as `-nan(ind)`, which did not load again
+- Saving to a `FILE *` that can't be written returns `NULL`. On Windows `fprintf` can report success then, so a failed save in any format but binary could look fine
+- `coda-list` reads `<stdin>` and writes `<stdout>` unchanged. Windows turned each line feed into two bytes, which damaged a binary plist
+- `CSource_funName` takes `\` and `:` in a path as it does `/`
+- The tests run there, in an MSYS2 UCRT64 shell, and on GitHub
+
+### 🟢 Speed, small fixes and docs
+
+- `BINARY_MaxComp` is fast with many different values: 80,000 reals take 0.1 seconds. They took 8, and twice as many took four times as long
+- `PLIST_Amp38` also applies to dictionary keys, so every `&` is written as `&#38;`
+- The XML and binary writers refuse a `NULL` object with "Void container?", as the other writers do. They wrote a null, and then returned `NULL` with no message
+- Every error of the JSON loader about the text has a line number, except the one for a NUL byte, which has its offset
+- `coda-list -v` says so when `+/key=null` adds nothing to a dictionary, and the help points to `jsonnull`. Its help says what `-strict` does. Setting the item of a keyword no longer leaks it
+- The docs say what happens when memory runs out, and which `CF$` dictionaries XML converts with `PLIST_Strict`
+
+============================================================
+
+## 4.3 (2026-12-25)
  
 ### 🟢 YAML, TOML, NeXTSTEP, C source
 
