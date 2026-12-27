@@ -16,8 +16,9 @@ Every loader takes a block of memory and returns a new object, or `NULL` with a 
 | `Yaml_FromBlock(count, block, flags)` | YAML only |
 | `Toml_FromBlock(count, block, flags)` | TOML only |
 | `NextStep_FromBlock(count, block, flags)` | NeXTSTEP (OpenStep) text only |
+| `INI_FromBlock(count, block, flags)` | INI only. Every value is a string, unless `INI_Typed` is set |
 
-Each has a file version that reads the whole file first: `CodaAny_Load`, `CodaP_Load`, `PList_Load`, `Json_Load`, `ABin_Load`, `Yaml_Load`, `Toml_Load`, `NextStep_Load` take `(char *file, uhuge flags)`.
+Each has a file version that reads the whole file first: `CodaAny_Load`, `CodaP_Load`, `PList_Load`, `Json_Load`, `ABin_Load`, `Yaml_Load`, `Toml_Load`, `NextStep_Load`, `INI_Load` take `(char *file, uhuge flags)`.
 `CodaP_Loader(file, flags, FromBlock)` is the general form if you have your own block loader.
 
 **How `CodaP_FromBlock` chooses a format.** `bplist0` at the start means binary. After an optional byte-order mark,
@@ -31,20 +32,23 @@ If the format you sniffed is not in your allowed set, it fails instead of fallin
 | `bplist0` | binary |
 | `<`, but not `<` hex digits `>` | XML |
 | `// !$*UTF8*$!`, `(`, `<` hex digits `>`, `{ name =`, or `name = value;` | NeXTSTEP |
-| `name = value` or a `[table]` line | TOML |
+| `name = value`, or a `[table]` line with more after it | TOML |
 | `---`, `- `, `name: ` | YAML |
 | `{` or `[` | JSON, or YAML if there is a `#` comment before it |
 | anything else | JSON |
 
+An empty file is an error, and `[name]` with nothing after it is a JSON array, as in `CodaP_FromBlock`. Both are valid TOML: use `PLIST_Toml` for files that you know are TOML.
+
 `CodaAny_Detect(count, block)` returns that choice as a format flag, without loading. XML is always `PLIST_Apple` there, because the loader is what sees which XML it is.
 The format bits work as in `CodaP_FromBlock`. With exactly one of `PLIST_Yaml`, `PLIST_Toml` and `PLIST_NextStep` there is nothing to choose, so that loader gets the text whatever it looks like.
+INI is never found this way, because most INI files look like TOML. `PLIST_INI` as the only format reads the text as [INI](FORMATS.md#ini); next to other format bits it does nothing.
 `CodaP_FromBlock` is unchanged and does not look for the three newer formats.
 
 **Format-specific loaders check their own format only.** `PList_FromBlock` does not hand binary or JSON input to another loader; it fails.
 Use `CodaP_FromBlock` when you do not know what you have.
 
 After a successful load `PList_lastLoadType()` returns the format bit that was read (for XML, `PLIST_Apple` or `PLIST_Coda_C`).
-For the newer formats it is `PLIST_Yaml`, `PLIST_Toml` or `PLIST_NextStep`.
+For the newer formats it is `PLIST_Yaml`, `PLIST_Toml`, `PLIST_NextStep` or `PLIST_INI`.
 
 ## Saving
 
@@ -63,9 +67,10 @@ Writers send output to a stream.
 | `CSource_toStream(stream, obj, name, flags)` | C source: a function `Obj name(void)` that makes a new copy of the plist |
 
 Each format-specific writer rejects a flag word that carries a different format's bit (for example `PLIST_Json` passed to `PList_toStream`), and rejects unknown bits.
+INI has no writer: `PLIST_INI` is an error in every one of these.
 
 `stream` is a `FILE *` by default. Pass `PLIST_ObjectStream` and it is a Coda-C object that responds to `oPrintf`
-(for example `FileMem_Open(0)`, then `FileMem_ToData(fm)` to get the bytes).
+(for example `FileMem_Open(0)`, then `FileMem_ToData(fm)` to get the bytes). A `FileMem` holds at most 16 MiB; a write past that fails.
 
 File versions: `CodaAny_save`, `CodaP_save`, `PList_save`, `Json_save`, `ABin_save`, `Yaml_save`, `Toml_save`, `NextStep_save` take `(char *file, Obj plist, uhuge flags)`,
 and `CSource_save` takes `(char *file, Obj plist, char *name, uhuge flags)`. `CodaAny_save` with `PLIST_CSource` makes the function name from the file name, as `CSource_funName(file)` does: `my-set.c` gets `my_set_plist`.
@@ -73,7 +78,7 @@ They build the output in memory, then open the file and write it in one go. They
 so a crash or full disk during the final write can leave a truncated file. If that matters, use `*_toStream` into a `FileMem`
 and do the rename yourself.
 
-Writers return non-`NULL` on success and `NULL` on failure, with a message in `OError()`.
+Writers return non-`NULL` on success and `NULL` on failure, with a message in `OError()`. A `NULL` object is an error; use `JsonNull_Value()` to save a null at the top.
 Bad flags are rejected before anything is written. Other failures (a value that cannot be written in that format, a size limit) can stop partway,
 so a stream may already hold part of the output; discard it.
 
@@ -90,18 +95,24 @@ Coda-C objects are retain counted.
 
 ## Errors
 
-Failures never end the process. They set an error object read with `OError()` (text) or `OErrorObject()`, and return `NULL`.
-The text is for people: include it in logs, do not parse it. Errors in text formats include a line number.
+A bad file, a value that cannot be saved or a failed write never ends the process. It sets an error object read with `OError()` (text) or `OErrorObject()`, and the function returns `NULL`.
+The exception is running out of memory: Coda-C then prints a message and ends the process. The [limits](LIMITS.md) keep a hostile file from causing that on a normal system.
+
+The text is for people: include it in logs, do not parse it. When the text of a file is wrong, the error includes a line number, or an offset for a NUL byte.
 
 ## Threads
 
 Several threads can load and save at the same time, each with its own objects. Objects are not locked, so do not change one while another thread uses it.
-`OError()` and `PList_lastLoadType()` are kept per thread.
+`OError()` and `PList_lastLoadType()` are kept per thread. The last error is not freed when its thread ends: call `OErrorSet(NULL)` at the end of a thread that loads or saves, or each such thread can leave one object behind.
 
 ## Types you will meet
 
 `Dictionary`, `Array` and `Char` (string) come from Coda-C. Coda-P adds `Bool`, `Data`, `DateString`, `Float`, `Huge`, `HugeUID`,
 `Int4`, `Real`, `Short`, and the null placeholder `JsonNull_Value()` (test with `isa_JsonNull(obj)`).
-Defining `CODA_C_RAW` before the include adds the helpers in [REFERENCE-RAW.md](REFERENCE-RAW.md). With the value 1, `strtod` and `strtof` are also marked
-deprecated, because they follow the program's locale: use `coda_strtod` and `coda_strtof`. With the value 2 you get the helpers without that warning.
+`coda-p.h` marks `strtod` and `strtof` as deprecated, because they follow the program's locale. `CODA_C_RAW`, defined before the include, is made of bits:
+
+* 1 adds the helpers in [REFERENCE-RAW.md](REFERENCE-RAW.md), with `coda_strtod` and `coda_strtof` to use instead
+* 2 leaves `strtod` and `strtof` without that warning
+* 3 does both
+
 `kindO(obj)` returns a class name for display. The mapping to each format is in [Formats](FORMATS.md).

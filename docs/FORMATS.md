@@ -10,8 +10,9 @@
 | TOML 1.1 | `PLIST_Toml` | yes | yes (the top must be a `Dictionary`) |
 | NeXTSTEP / OpenStep text | `PLIST_NextStep` | yes (`.strings` files too) | yes, as Xcode writes it |
 | C source | `PLIST_CSource` | no | yes |
+| INI | `PLIST_INI` | yes, only when asked for | no |
 
-The last four are new in 4.3. Use them with the `CodaAny_` functions, or with their own (`Yaml_Load`, `Toml_save` and so on). `CodaP_Load` and `CodaP_save` handle the first four.
+INI is new in 4.4, and the four before it in 4.3. Use them with the `CodaAny_` functions, or with their own (`Yaml_Load`, `Toml_save` and so on). `CodaP_Load` and `CodaP_save` handle the first four.
 
 ## Object types
 
@@ -59,11 +60,12 @@ A `null` inside an array loads as a plain `NULL` pointer in the array. In a dict
 
 * The root tag decides the dialect: `<plist>` is Apple, `<codalist>` is Coda-C. The dialect must be in the allowed set (see [Flags](FLAGS.md)).
 * `<key/>` is not allowed as a blank dictionary key.
+* Line ends in strings and keys load as they are, so a file with Windows line ends keeps its `\r`. Apple's loader does the same; a general XML parser turns `\r\n` into `\n`. The writer saves `\r` as `&#13;`, which every parser reads back as `\r`.
 * Attributes on value tags (for example `<true aaa="x"/>`) are not allowed.
 * Apple XML cannot hold a `Set` or a `null`, so the writer converts them as shown above, or refuses under `PLIST_Strict`.
 * Numeric character references (`&#65;`, `&#x41;`) take digits only, at most 8 of them, with a value from 1 to 0x10FFFF that is not a surrogate. Only a lowercase `x` is accepted. Anything else is a load error.
 * In Apple XML, strings and keys must be valid UTF-8. See [Text encoding](#text-encoding).
-* Apple XML starts with `<?xml version="1.0" encoding="UTF-8"?>`. The loader also takes a lowercase `utf-8`. Coda-C XML has no such line, because its text need not be UTF-8. Files written before 4.3 have it, and still load.
+* Apple XML starts with `<?xml version="1.0" encoding="UTF-8"?>`. The loader takes any valid form of this line for version 1.0: single quotes, no encoding, `utf-8` in lowercase, `standalone`. Another encoding is an error. Coda-C XML has no such line, because its text need not be UTF-8. Files written before 4.3 have it, and still load.
 
 ### Coda-C XML keeps any C string
 
@@ -90,11 +92,11 @@ A C string can hold every byte but NUL, and Coda-C XML is the only format that s
 * `true`, `false` and `null` may be keys without quotes: `{true: 1}` has the key `"true"`.
 * Output is always valid JSON unless you ask for `JSON5_NoEscLF` or save an integer that needs hexadecimal (see the integer range above).
 * A top-level plist that is a single leaf must be a quoted string, number, `true`, `false` or `null`.
-* **Special encodings.** XML types with no JSON equivalent travel as one-key dictionaries: `{ "CF$Data" : "..." }`, `{ "CF$UID" : n }`, `{ "CF$Date" : "..." }`.
+* **Special encodings.** XML types with no JSON equivalent travel as one-key dictionaries: `{ "CF$Data" : "..." }`, `{ "CF$UID" : n }`, `{ "CF$Date" : "..." }`. If the text is not base64 or a date, the dictionary stays a dictionary. YAML, TOML and NeXTSTEP text work the same way.
   A dictionary whose only key is one of those is converted back on load. `PLIST_Strict` disables both directions
   (the loader leaves them as dictionaries, the writer refuses to write the type).
   This is a Coda-P convention. JSON has no standard way to hold binary data, so other tools will see an ordinary dictionary.
-* **Data** is base64. White space and missing padding are accepted. Any other character, text after the `=` padding, and a text that is cut short are load errors, in every format.
+* **Data** is base64. White space and missing padding are accepted. Any other character, text after the `=` padding, and a text that is cut short are load errors in XML `<data>` and YAML `!!binary`. In a `CF$Data` dictionary they mean that it stays a dictionary.
 * **Reals that are whole numbers.** `5.0` is written `5`, so it loads back as a `Huge`. `-0.0` is written `-0` and loads as integer `0`.
   `NaN` and infinities cannot be written to JSON.
 * **Integers wider than 64 bits** (from a binary plist, a hexadecimal number or code) are written in hexadecimal. See the integer range above.
@@ -132,6 +134,31 @@ A C string can hold every byte but NUL, and Coda-C XML is the only format that s
 * A `.strings` file (`"key" = "value";` without the outer braces) loads as a `Dictionary`.
 * The loader also takes GNUstep's typed values (`<*I5>`, `<*R2.5>`, `<*BY>`, `<*D2001-12-31 23:59:59 +0000>`, `<[base64]>`), unless `PLIST_Strict` is set. The writer does not make them.
 
+## INI
+
+INI files can be loaded, not saved, because there is no standard that says how to write one. Load them with `INI_Load`, or with `CodaAny_Load` and `PLIST_INI`.
+`CodaAny_Load` never takes a file for INI by itself: most INI files look like TOML.
+
+| In the file | Loads as |
+|---|---|
+| `[server]` | A `Dictionary` with the key `server`. `[a.b]` is one section with the name `a.b` |
+| `port = 8080` | The string `"8080"`, without the spaces and tabs around it |
+| `key =` | An empty string |
+| `name = "Jane Doe"` | The string without the quotes, `"` or `'`, if they are around the whole value and not inside it too. Spaces inside the quotes are kept |
+| Keys before the first section | Keys of the top `Dictionary` |
+| A line that starts with `;` or `#` | A comment. It may also follow the `]` of a section. After a value it is part of the value: `8080 ; web` |
+| The same section twice | One section with the keys of both |
+| The same key twice in a section | The last value, or an error with `PLIST_Strict` |
+| A line without `=`, a section without a name, a section with the name of a key at the top | An error with the line number |
+
+* **Every value is a string**, because the file can't say what is a number: a zip code such as `01234` must not become 1234.
+* **`INI_Typed` converts what is plainly a number or a boolean.** A number as JSON writes it becomes a `Huge` or a `Real`, and `true` and `false`, in any letter case, become a `Bool`.
+  All else stays a string: `01234`, `+5`, `0x1F`, `.5`, `1.2.3`, `yes`, `off`, a number too large for its type, and every value in quotes.
+  A version number such as `1.10` does look like a number and becomes 1.1, so leave the flag out if a file has those, or put them in quotes.
+* A `\` is an ordinary character, so `C:\dir\file` is kept. A line can't continue on the next one.
+* Upper and lower case differ in names: `[Server]` and `[server]` are two sections.
+* The text must be UTF-8. Convert older files, such as Latin-1 or Windows' UTF-16, first.
+
 ## C source
 
 * The output is a C file with one function, `Obj name(void)`. Each call makes a new copy of the property list; free it with `freeO()`. Compile the file and link it with Coda-P and Coda-C.
@@ -157,6 +184,6 @@ In every format but Coda-C XML text is UTF-8. The loader refuses text that is no
 * In JSON, an unpaired `\uD800` to `\uDFFF` escape becomes U+FFFD, or is an error under `PLIST_Strict`.
 * In a binary plist, a UTF-16 string with an unpaired surrogate is a load error. So is a NUL inside a string or key, and an ASCII string that is not valid UTF-8. NULs at the end of a string or key are dropped.
 * An embedded NUL is carried as U+10FFFF inside the library. So that a real U+10FFFF cannot be mistaken for it, the JSON loader refuses U+10FFFF in a string or key, as raw bytes or as `\udbff\udfff`. `\u0000` is fine. XML and binary plists do not check yet: they load and save a real U+10FFFF as U+10FFFF. Only a save as JSON writes it as `\u0000`, and a `\u0000` loaded from JSON is saved to XML and binary as U+10FFFF.
-* In YAML, TOML, NeXTSTEP text and C source a U+10FFFF is an ordinary character, loaded and saved as it is. An escaped NUL (`"\0"`, `"\u0000"`) is an error there, because a C string cannot hold it.
+* In YAML, TOML, NeXTSTEP text, INI and C source a U+10FFFF is an ordinary character, loaded and saved as it is. An escaped NUL (`"\0"`, `"\u0000"`) is an error there, because a C string cannot hold it.
 
 The `CODA_C_RAW` converters (`uc_ToU2`, `u2_ToUc`, `u4_ToUc` and the others) never produce ill-formed text. Each bad input sequence, unit or value is counted once in `faults` and written as U+FFFD.

@@ -1,6 +1,6 @@
 # Coda-P function reference
 
-Generated from `coda-p.h` 4.3 and the entries in `entries.txt` by `mangen.py`. Do not edit by hand.
+Generated from `coda-p.h` 4.4 and the entries in `entries.txt` by `mangen.py`. Do not edit by hand.
 
 ## Classes
 
@@ -149,6 +149,8 @@ When a Coda-P function fails it returns `NULL` (or 0) and records an error. `OEr
 
 **Notes.** The message is for people. Show it, log it, but do not parse it. A later error replaces the message, so read it right after the failing call.
 
+The last error is not freed when its thread ends. Call `OErrorSet(NULL)` at the end of a thread that uses Coda-P.
+
 ```c
 OErrorSet(Char_F("failed with code %d", 7));
 printf("%s\n", OError());
@@ -217,7 +219,9 @@ Open an in-memory file stream.
 FileMem FileMem_Open(Data optional);
 ```
 
-Creates a `FileMem`, an object that collects text and bytes written to it with `oPrintf()`, `oWrite()` and `oPutc()`, and can be read with `oRead()` and `oGetc()`. It is what the writers use for `PLIST_ObjectStream`. If `optional` is not `NULL`, its bytes are the start of the file. The `FileMem` takes `optional`, so do not release it yourself.
+Creates a `FileMem`, an object that collects text and bytes written to it with `oPrintf()`, `oWrite()` and `oPutc()`, and can be read with `oRead()` and `oGetc()`. It is what the writers use for `PLIST_ObjectStream`. If `optional` is not `NULL`, its bytes are the start of the file. The `FileMem` keeps its own reference to `optional`, so release yours as usual.
+
+It holds at most 16 MiB. A write that would pass the limit returns -1 and sets an error, and so do all writes after it.
 
 A `FileMem` responds to the six stream functions, which you call with `obj_()`: oPrintf(stream, format, ...) formats text and returns the number of bytes written. oWrite(stream, buffer, length) writes bytes and oPutc(stream, cc) one byte. oRead(stream, buffer, length) and oGetc(stream) read from the start. oTell(stream) returns the number of bytes the stream holds, which counts any data it was opened with. `File_protocol()` tests for them.
 
@@ -242,7 +246,7 @@ Data FileMem_ToData(FileMem self);
 
 Flushes `self` and joins all it holds into one `Data`.
 
-**Returns.** A new `Data` that the caller must release with `freeO()`, or `NULL` if the contents are over the object size limit.
+**Returns.** A new `Data` that the caller must release with `freeO()`, or `NULL` if a write failed because it would pass the object size limit of 16 MiB.
 
 See also: [`FileMem_Open`](#filemem_open), [`FileMem_array`](#filemem_array-filemem_flush)
 
@@ -336,7 +340,7 @@ PList_hasReserved(flags);
 **Returns.** `PList_formats()` returns the format bits. The others return a true or false value.
 
 ```c
-printf("%d %d %d\n", PList_oneFormat(PLIST_Json), PList_oneFormat(PLIST_Json | PLIST_Apple), PList_hasReserved(1LL << 20));
+printf("%d %d %d\n", PList_oneFormat(PLIST_Json), PList_oneFormat(PLIST_Json | PLIST_Apple), PList_hasReserved(1LL << 21));
 ```
 
 See also: [`PList_chunk_set`](#plist_chunk_set-plist_chunk), [`CodaP_toStream`](#codap_tostream)
@@ -355,11 +359,11 @@ Parses `count` bytes at `block` as an XML, JSON or binary property list and retu
 
 The format bits of `flags` are the set of formats that may be read, and none means all three. YAML, TOML and NeXTSTEP text need `CodaAny_FromBlock()`. If the format found is not in the set, the call fails; it never falls back to another format. The other flags narrow the parsing, for example `PLIST_Strict` and `PLIST_NoTrailing`. See coda-p-flags(7).
 
-The block is not modified and does not need a terminator. It is limited to 16 MiB.
+The block is not modified and does not need a terminator. Its size is not limited here, only by `CodaP_Load()`.
 
 **Returns.** A new object that the caller must release with `freeO()`, or `NULL` on error. After an error, `OError()` has the message. `PList_lastLoadType()` returns the format that was read.
 
-**Errors.** Unknown flag bits, a format that is not allowed, malformed input, nesting deeper than 100 levels, or a block longer than the object size limit.
+**Errors.** A `NULL` `block`, unknown flag bits, a format that is not allowed, malformed input, nesting deeper than 100 levels, or more than 1,048,576 nodes.
 
 ```c
 char *text = "{ name: 'tea', cups: 3, // JSON5 is accepted\n  tags: ['a','b'] }";
@@ -451,7 +455,7 @@ Obj Json_FromBlock(int count, pointer block, uhuge flags);
 
 Parses `count` bytes at `block` as JSON. Unless `PLIST_Strict` is set, JSON5 is accepted: comments, single-quoted and unquoted keys and strings, and trailing commas. A plist that is a single leaf, such as a string or number, is valid.
 
-The one-key dictionaries `{ "CF$Data": "..." }`, `{ "CF$Date": "..." }` and `{ "CF$UID": n }` load as `Data`, `DateString` and `HugeUID`. `PLIST_Strict` turns that conversion off. Integers load as `Huge` and other numbers as `Real`.
+The one-key dictionaries `{ "CF$Data": "..." }`, `{ "CF$Date": "..." }` and `{ "CF$UID": n }` load as `Data`, `DateString` and `HugeUID`. If the text is not base64 or a date, the dictionary is kept as it is. `PLIST_Strict` turns that conversion off. Integers load as `Huge` and other numbers as `Real`.
 
 `PLIST_NoTrailing` rejects anything but white space and a comment after the top-level value. With `PLIST_Strict` a trailing comment is rejected too.
 
@@ -526,6 +530,8 @@ Obj CodaAny_Load(char *file, uhuge flags);
 
 The format bits of `flags` are the set of formats that may be read, and none means all of them. With exactly one of `PLIST_Yaml`, `PLIST_Toml` and `PLIST_NextStep`, that loader gets the text whatever it looks like. `PLIST_CSource` alone is an error, because C source can only be saved.
 
+INI is never detected, because most INI files look like TOML. The text is read as INI only if `PLIST_INI` is the one format bit; next to others it does nothing.
+
 **Returns.** A new object that the caller must release with `freeO()`, or `NULL` on error. `PList_lastLoadType()` returns the format that was read.
 
 **Errors.** Unknown flag bits, a format that is not allowed, and the errors of the loader.
@@ -536,7 +542,7 @@ cleanO Obj plist = CodaAny_FromBlock((int)strlen(text), text, 0);
 printf("%s %d\n", kindO(plist), PList_lastLoadType() == PLIST_Yaml);
 ```
 
-See also: [`CodaAny_Detect`](#codaany_detect), [`CodaAny_toStream`](#codaany_tostream-codaany_save), [`CodaP_FromBlock`](#codap_fromblock), [`Yaml_FromBlock`](#yaml_fromblock-yaml_load), [`Toml_FromBlock`](#toml_fromblock-toml_load), [`NextStep_FromBlock`](#nextstep_fromblock-nextstep_load), [`PList_lastLoadType`](#plist_lastloadtype-plist_set_lastloadtype)
+See also: [`CodaAny_Detect`](#codaany_detect), [`CodaAny_toStream`](#codaany_tostream-codaany_save), [`CodaP_FromBlock`](#codap_fromblock), [`Yaml_FromBlock`](#yaml_fromblock-yaml_load), [`Toml_FromBlock`](#toml_fromblock-toml_load), [`NextStep_FromBlock`](#nextstep_fromblock-nextstep_load), [`INI_FromBlock`](#ini_fromblock-ini_load), [`PList_lastLoadType`](#plist_lastloadtype-plist_set_lastloadtype)
 
 ### `CodaAny_Detect`
 
@@ -548,7 +554,7 @@ uhuge CodaAny_Detect(int count, pointer block);
 
 Looks at the start of the `count` bytes at `block` and returns the format they most likely are. The text is not checked, so loading can still fail.
 
-XML is always `PLIST_Apple`, because only the loader sees which XML it is. Text that looks like none of the others is `PLIST_Json`.
+XML is always `PLIST_Apple`, because only the loader sees which XML it is. Text that looks like none of the others is `PLIST_Json`. INI is never the answer, see `INI_FromBlock()`.
 
 **Returns.** One of `PLIST_Apple`, `PLIST_Binary`, `PLIST_Json`, `PLIST_Yaml`, `PLIST_Toml` and `PLIST_NextStep`.
 
@@ -642,6 +648,39 @@ printf("%s\n", (Char)Dictionary_subKey(plist, "version"));
 
 See also: [`CodaAny_FromBlock`](#codaany_fromblock-codaany_load), [`NextStep_toStream`](#nextstep_tostream-nextstep_save)
 
+### `INI_FromBlock`, `INI_Load`
+
+Load an INI file.
+
+```c
+Obj INI_FromBlock(int count, pointer block, uhuge flags);
+Obj INI_Load(char *file, uhuge flags);
+```
+
+`INI_FromBlock()` parses `count` bytes at `block` as INI, and `INI_Load()` reads the file `file`. Each `[section]` is a `Dictionary` in the top one, which also holds the keys before the first section. A section that comes twice is one section. INI cannot be saved.
+
+Every value is a string, without the white space around it and without a pair of quotes around all of it. A `\` is an ordinary character. A line that starts with `;` or `#` is a comment; after a value it is part of the value.
+
+With `INI_Typed` a value without quotes that is a number as JSON writes it loads as `Huge` or `Real`, and `true` or `false`, in any letter case, as `Bool`. All others stay strings, such as `01234`, `0x1F`, `yes` and a number that is out of range.
+
+For a key that comes twice in a section the last value wins, or it is an error if `PLIST_Strict` is set. If `flags` names formats, `PLIST_INI` must be one of them.
+
+**Returns.** A new `Dictionary` that the caller must release with `freeO()`, or `NULL` on error.
+
+**Errors.** Bad flags, a line without `=`, a bad section line, a section with the name of a key at the top, a control character, text that is not UTF-8 (each of these with a line number), or more than 1,048,576 nodes.
+
+```c
+char *text = "[server]\nport = 8080\nzip = 01234\n";
+cleanO Obj plain = INI_FromBlock((int)strlen(text), text, 0);
+cleanO Obj typed = INI_FromBlock((int)strlen(text), text, INI_Typed);
+printf("%s %s\n", kindO(Dictionary_subKey(Dictionary_subKey(plain, "server"), "port")),
+	kindO(Dictionary_subKey(Dictionary_subKey(plain, "server"), "zip")));
+printf("%s %s\n", kindO(Dictionary_subKey(Dictionary_subKey(typed, "server"), "port")),
+	kindO(Dictionary_subKey(Dictionary_subKey(typed, "server"), "zip")));
+```
+
+See also: [`CodaAny_FromBlock`](#codaany_fromblock-codaany_load), [`Toml_FromBlock`](#toml_fromblock-toml_load)
+
 ### `PList_lastLoadType`, `PList_set_lastLoadType`
 
 The format of the last successful load.
@@ -651,7 +690,7 @@ huge PList_lastLoadType(void);
 void PList_set_lastLoadType(huge flag);
 ```
 
-`PList_lastLoadType()` returns the format bit of the last property list that a loader read: `PLIST_Coda_C`, `PLIST_Apple`, `PLIST_Binary`, `PLIST_Json`, `PLIST_Yaml`, `PLIST_Toml` or `PLIST_NextStep`. `PList_set_lastLoadType()` sets it. The loaders do that themselves, so you rarely need it.
+`PList_lastLoadType()` returns the format bit of the last property list that a loader read: `PLIST_Coda_C`, `PLIST_Apple`, `PLIST_Binary`, `PLIST_Json`, `PLIST_Yaml`, `PLIST_Toml`, `PLIST_NextStep` or `PLIST_INI`. `PList_set_lastLoadType()` sets it. The loaders do that themselves, so you rarely need it.
 
 **Returns.** The format bit.
 
@@ -677,7 +716,7 @@ Undefined flag bits are an error. A flag word that names more than one format is
 
 **Returns.** A non-NULL value on success, or `NULL` on error.
 
-**Errors.** Unknown flag bits, a value that cannot be written in the format (see PLIST_Strict), nesting deeper than 100 levels, more than 1,048,576 nodes, output over 16 MiB, or a write that the stream reports as failed. Bad flags are rejected before anything is written. Other errors can leave part of the output in the stream.
+**Errors.** A `NULL` `container`, unknown flag bits, a value that cannot be written in the format (see PLIST_Strict), nesting deeper than 100 levels, more than 1,048,576 nodes, output over 16 MiB, or a write that the stream reports as failed. Bad flags are rejected before anything is written. Other errors can leave part of the output in the stream.
 
 ```c
 cleanO Obj plist = Json_FromBlock(7, "[1,2,3]", 0);
@@ -732,7 +771,7 @@ Obj PList_toStream(Obj stream, Obj container, uhuge flags);
 
 Writes `container` as XML to `stream`. With `PLIST_Apple` set the output is an Apple `<plist>`. Otherwise it is a Coda-C `<codalist>`. Setting both dialect bits, any other format bit, or an undefined bit is an error, and nothing is written.
 
-Dictionary keys are sorted unless `PLIST_UnsortedDict` is set. The XML options in coda-p-flags(7) change the header and layout.
+Dictionary keys are written in the order they were added, or sorted if `PLIST_SortKeys` is set. The XML options in coda-p-flags(7) change the header and layout.
 
 Coda-C XML keeps any C string exactly, UTF-8 or not, in values and in keys. It is the only format that can load such a string back. Apple XML refuses text that is not UTF-8. The `<?xml version="1.0" encoding="UTF-8"?>` line is written for Apple XML only, unless `PLIST_NoEncoding` is set.
 
@@ -837,7 +876,7 @@ C source needs a name for its function. `CodaAny_save()` makes it from the file 
 
 **Returns.** A non-NULL value on success, or `NULL` on error.
 
-**Errors.** Unknown flag bits, more than one format, and the errors of the writer.
+**Errors.** Unknown flag bits, more than one format, `PLIST_INI`, which can only be loaded, and the errors of the writer.
 
 ```c
 cleanO Obj plist = Json_FromBlock(7, "{a:[1]}", 0);
@@ -859,7 +898,7 @@ Obj Yaml_toStream(Obj stream, Obj container, uhuge flags);
 Obj Yaml_save(char *file, Obj cntr, uhuge flags);
 ```
 
-`Yaml_toStream()` writes `container` as YAML to `stream`, and `Yaml_save()` to the file `file`. Keys are sorted unless `PLIST_UnsortedDict` is set. A string that a YAML reader could take for something else gets quotes, and text of several lines is written as a `|` block. `Data` is written as `!!binary`.
+`Yaml_toStream()` writes `container` as YAML to `stream`, and `Yaml_save()` to the file `file`. Keys are written in the order they were added, or sorted if `PLIST_SortKeys` is set. A string that a YAML reader could take for something else gets quotes, and text of several lines is written as a `|` block. `Data` is written as `!!binary`.
 
 A `HugeUID` is written as `{CF$UID: n}` and a set as a sequence, or refused if `PLIST_Strict` is set. `flags` must not name a format other than `PLIST_Yaml`.
 
@@ -887,7 +926,7 @@ Obj Toml_toStream(Obj stream, Obj container, uhuge flags);
 Obj Toml_save(char *file, Obj cntr, uhuge flags);
 ```
 
-`Toml_toStream()` writes `container`, which must be a `Dictionary`, as TOML to `stream`, and `Toml_save()` to the file `file`. In each table the plain values come first and then the tables inside it. Keys are sorted unless `PLIST_UnsortedDict` is set.
+`Toml_toStream()` writes `container`, which must be a `Dictionary`, as TOML to `stream`, and `Toml_save()` to the file `file`. In each table the plain values come first and then the tables inside it. Apart from that, keys are written in the order they were added, or sorted if `PLIST_SortKeys` is set.
 
 TOML has no null, uid or data. They are written as the one-key tables `CF$Null`, `CF$UID` and `CF$Data`, and a set as an array, or refused if `PLIST_Strict` is set. `flags` must not name a format other than `PLIST_Toml`.
 
@@ -915,7 +954,7 @@ Obj NextStep_toStream(Obj stream, Obj container, uhuge flags);
 Obj NextStep_save(char *file, Obj cntr, uhuge flags);
 ```
 
-`NextStep_toStream()` writes `container` as NeXTSTEP text to `stream`, and `NextStep_save()` to the file `file`. The first line, tabs, quotes and commas are as in the files that Xcode writes. Keys are sorted unless `PLIST_UnsortedDict` is set.
+`NextStep_toStream()` writes `container` as NeXTSTEP text to `stream`, and `NextStep_save()` to the file `file`. The first line, tabs, quotes and commas are as in the files that Xcode writes. Keys are written in the order they were added, or sorted if `PLIST_SortKeys` is set.
 
 The format has only strings and data. A number, a `DateString` and a `Bool` (`YES` or `NO`) are written as text, and load as strings. A null and a `HugeUID` are written as one-key dictionaries and a set as an array, or refused if `PLIST_Strict` is set. `flags` must not name a format other than `PLIST_NextStep`.
 

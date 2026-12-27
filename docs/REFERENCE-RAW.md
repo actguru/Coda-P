@@ -1,6 +1,6 @@
 # Coda-P function reference: CODA_C_RAW names
 
-These names are declared in `coda-p.h` 4.3 only when `CODA_C_RAW` is defined before it is included: they are opt-in. Generated from `entries-raw.txt` by `mangen.py`. Do not edit by hand. The other functions are in [REFERENCE.md](REFERENCE.md).
+These names are declared in `coda-p.h` 4.4 only when `CODA_C_RAW` is defined before it is included: they are opt-in. Generated from `entries-raw.txt` by `mangen.py`. Do not edit by hand. The other functions are in [REFERENCE.md](REFERENCE.md).
 
 ## Characters
 
@@ -202,7 +202,7 @@ These work as strtod(3), strtof(3), strtoull(3) and snprintf(3) do in the C loca
 
 **Returns.** As the C library functions do. On Windows, `coda_snprintf()` returns a negative number if the text did not fit in `buf`.
 
-**Notes.** When CODA_C_RAW is 1, coda-p.h marks strtod(3) and strtof(3) as deprecated, because they follow the program's locale. Define it as 2 to get these names without that warning.
+**Notes.** coda-p.h marks strtod(3) and strtof(3) as deprecated, because they follow the program's locale. Define CODA_C_RAW as 3 to get these names without that warning.
 
 ```c
 char buf[32]; coda_snprintf(buf, sizeof(buf), "%.2f", coda_strtod("3.25", 0));
