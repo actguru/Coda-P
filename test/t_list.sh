@@ -172,7 +172,7 @@ show '{
 count=$((count+3))
 # a .strings file
 printf '"OK" = "OK";\n"n" = "5";\n' > "$DIR/want.strings"
-"$LIST" '+/OK=string:OK' +/n=int:5 -ex -strings "-w:$DIR/a.strings" && cmp -s "$DIR/a.strings" "$DIR/want.strings" || fail "-strings"
+"$LIST" '+/OK=string:OK' +/n=int:5 -ex -strings "-w:$DIR/a.strings" && [ "$(cksum < "$DIR/a.strings")" = "$(cksum < "$DIR/want.strings")" ] || fail "-strings"
 [ "$("$LIST" "$DIR/a.strings" -strings -w:-)" = "$(cat "$DIR/want.strings")" ] || fail "-strings, from a .strings file"
 [ "$("$LIST" "$DIR/a.strings" -strings -dx)" = "$(cat "$DIR/want.strings")" ] || fail "-strings -dx"
 [ "$("$LIST" "$DIR/a.strings" -strings +strings -w:- | head -n 1)" = '// !$*UTF8*$!' ] || fail "+strings"
@@ -194,9 +194,11 @@ show '{
   "k" : <Keyword "w" : 7>
 }' '+/={"a/b":0,"m\\n":[1,2],"c/d":4}' '+/a\/b=int:1' '+/m\\n/0=int:5' '+/m\\n/+=int:3' '-/c\/d' -/none '+/~1=int:6' +/k=keyword:w:1 +/k/0=int:7
 show '3' '+/={"a/b":[3]}' '+/=:/a\/b/0'
-show '--- null adds no key(/x) to a dictionary, use jsonnull ---
---- can'"'"'t remove undefined key(/y)? ---
-{}' -v +/x=null -/y
+count=$((count+1)); "$LIST" -v +/x=null -/y > "$DIR/out" 2>&1 || fail "exit status, -v +/x=null -/y"
+# on Windows the messages, which go to <stderr>, end in \r\n
+[ "$(tr -d '\r' < "$DIR/out")" = "--- null adds no key(/x) to a dictionary, use jsonnull ---
+--- can't remove undefined key(/y)? ---
+{}" ] || fail "messages of -v: $(cat "$DIR/out")"
 for arg in +/a/3=true +/a/x=true +/a/1x=true +/a/-1=true +/x/y=true +/a/0/x=true +/b=:/x +/b=:/a/3 -/a/2 -/a/4294967296 '+/a\b=true' '-/a\' -/x/y -/a/0/x; do count=$((count+1))
 	"$LIST" '+/={a:[1,2]}' "$arg" > "$DIR/out" 2>&1 && fail "accepted: $arg"
 	grep -q '^\*\*\* path(/' "$DIR/out" || fail "message for $arg: $(cat "$DIR/out")"
