@@ -44,15 +44,11 @@ The binary writer has the same node limit, so it does not write a file with too 
 
 ## Known: dictionary hash flooding
 
-Dictionary lookup uses an unseeded hash (in Coda-C). Keys can be chosen so that they all land in one bucket, which makes inserting n keys cost about n squared.
-Measured on a 2026 build (Coda-P 3.8d, Coda-C 4.3e):
+Keys can be chosen so that they all land in one bucket of a dictionary, which makes inserting n keys cost about n squared. The hash is in Coda-C, so it depends on the version you build with.
 
-| Colliding keys | File size | JSON load | Binary write |
-|---|---|---|---|
-| 16,384 | 1.0 MB | 0.75 s | 1.6 s |
-| 65,536 | 4.8 MB | 17 s | 42 s |
+* **Coda-C 4.5** picks a new hash seed in each run, so a file of keys prepared to collide loads as fast as any other. The seed is not cryptographic protection. Some specially made keys of 512 or more characters still collide, but within the 16 MiB limit there is only room for few enough of them that a load takes well under a second.
+* **Coda-C 4.4 and older** have no seed. A JSON file of 4.8 MB with 65,536 such keys took 17 seconds to load (measured with 4.3), and a file near the 16 MiB limit could occupy a core for minutes. Use 4.5 if you load files from strangers.
 
-Random keys of the same size load in about 10 ms. A file near the 16 MiB limit could occupy a core for minutes.
 If you load plists from the network, apply a timeout or a smaller size cap of your own (the library has no per-load time limit). Report any hang that is not this one.
 
 ## Reporting a vulnerability

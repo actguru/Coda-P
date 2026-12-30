@@ -2,7 +2,7 @@
 
 Coda-P loads and saves property lists (plists) as Coda-C objects. It reads and writes seven formats:
 Apple XML, Coda-C XML, Apple binary, JSON (JSON5 on input), YAML, TOML and NeXTSTEP text. It can also write C source, and read INI files.
-This documentation describes version 4.4.
+This documentation describes version 4.5.
 
 | Page | What it covers |
 |---|---|

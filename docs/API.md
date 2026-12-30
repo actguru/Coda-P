@@ -13,7 +13,7 @@ Every loader takes a block of memory and returns a new object, or `NULL` with a 
 | `PList_FromBlock(count, block, flags)` | XML only (`<plist>` or `<codalist>`) |
 | `Json_FromBlock(count, block, flags)` | JSON and JSON5 only |
 | `ABin_FromBlock(count, block, flags)` | Apple binary only |
-| `Yaml_FromBlock(count, block, flags)` | YAML only |
+| `Yaml_FromBlock(count, block, flags)` | YAML only. The first document, or all in an `Array` if `YAML_AllDocs` is set |
 | `Toml_FromBlock(count, block, flags)` | TOML only |
 | `NextStep_FromBlock(count, block, flags)` | NeXTSTEP (OpenStep) text only |
 | `INI_FromBlock(count, block, flags)` | INI only. Every value is a string, unless `INI_Typed` is set |
@@ -84,6 +84,29 @@ so a stream may already hold part of the output; discard it.
 
 A write that the stream reports as failed makes the writer return `NULL`. A `FILE *` is buffered, so a full disk may only show when the buffer is flushed:
 check the result of `fflush()` or `fclose()` after the last write, as with any C output. The `*_save` functions do this for you.
+
+## Keypaths
+
+A keypath names an item inside a plist: `/servers/0/port` is the key `port` in the first item of the array `servers`. `coda-list` uses the same paths.
+
+| Function | Does |
+|---|---|
+| `PList_getPath(root, path)` | Returns the item, borrowed: use `keepO` to hold it. `NULL` if it is not there |
+| `PList_takePath(root, path, obj)` | Adds or replaces the item. Takes over your reference to `obj`, also when it fails |
+| `PList_removePath(root, path)` | Removes the item |
+
+    Obj port = PList_getPath(plist, "/servers/0/port");
+    if (!PList_takePath(plist, "/servers/+", newO(Dictionary))) printf("%s\n", OError());
+
+* A path starts with a slash. `/` by itself is the top, which can be read but not replaced or removed.
+* An array takes an index from 0. `PList_takePath` appends with `+`, or with the number of items as the index. The item of a `Keyword` has the index 0.
+* In a key, `\/` is a slash and `\\` is a backslash. A backslash before anything else is an error. The key `a/b` is `/a\/b`, which is `"/a\\/b"` in C source.
+* Containers on the way are not made: `/a/b` needs a container at `/a`.
+* A `NULL` object adds a null to an array, and removes the key from a dictionary, as `Dictionary_takeKey` does. Use `JsonNull_Value()` for a null in a dictionary.
+* These functions work on Coda-C objects only, so the format that the plist came from does not matter.
+
+Errors return `NULL` or `false`, with a message in `OError()`, and change nothing. In two cases there is no message, and `OError()` is `NULL`:
+`PList_getPath` found a null in an array, or `PList_removePath` did not find the last key in its dictionary, so there was nothing to remove.
 
 ## Ownership
 

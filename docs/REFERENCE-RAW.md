@@ -1,6 +1,6 @@
 # Coda-P function reference: CODA_C_RAW names
 
-These names are declared in `coda-p.h` 4.4 only when `CODA_C_RAW` is defined before it is included: they are opt-in. Generated from `entries-raw.txt` by `mangen.py`. Do not edit by hand. The other functions are in [REFERENCE.md](REFERENCE.md).
+These names are declared in `coda-p.h` 4.5 only when `CODA_C_RAW` is defined before it is included: they are opt-in. Generated from `entries-raw.txt` by `mangen.py`. Do not edit by hand. The other functions are in [REFERENCE.md](REFERENCE.md).
 
 ## Characters
 

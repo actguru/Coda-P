@@ -14,7 +14,7 @@ change how writers format. A flag word of `0` loads any supported format with co
 | 24-31 | XML options | `PLIST_NL4Leafs` (24), `PLIST_AddComputer` (25), `PLIST_Amp38` (26), `PLIST_NoEncoding` (27), `PLIST_NoDoctype` (28), `PLIST_NoPVersion` (29). Bits 30-31 free |
 | 32-39 | JSON options | `JSON_HTML` (32), `JSON_NoEscapeSlash` (33), `JSON5_NoEscLF` (34). Bits 35-39 free |
 | 40-43 | Binary options | `BINARY_NoComp` (40), `BINARY_MaxComp` (41). Bits 42-43 free |
-| 44-50 | Other | `PLIST_ObjectStream` (44), `INI_Typed` (45). Bits 46-50 free |
+| 44-50 | Other | `PLIST_ObjectStream` (44), `INI_Typed` (45), `YAML_AllDocs` (46), `NextStep_Strings` (47). Bits 48-50 free |
 | 51-62 | Chunk width | 12-bit number: `PList_chunk_set(n)` sets it, `PList_chunk(flags)` reads it |
 | 63 | Never used | Reserved; a set bit is rejected like any other unknown bit |
 
@@ -37,8 +37,8 @@ must not silently ignore a flag it does not understand.
 
 | Flag | Loading | Saving |
 |---|---|---|
-| `PLIST_Strict` | JSON must be RFC 8259: no comments, single quotes, unquoted keys, trailing commas, raw control characters, bad escapes or unpaired surrogates. The special `CF$` encodings are not converted. For a duplicate key the last value wins, as without the flag. XML refuses duplicate keys, but still converts `CF$UID` and `CF$Null`, because Apple XML has no other way to hold them | JSON refuses `Data`, `DateString`, `HugeUID` and `Set` instead of encoding them. Apple XML refuses `null` and `Set` (it would otherwise write a `Set` as an array and `null` as `{ CF$Null : true }`) |
-| `PLIST_NoTrailing` | Anything but whitespace after the top-level value is an error. By default it is ignored. In YAML it also refuses a second document. JSON still allows a trailing comment unless `PLIST_Strict` is also set; XML does not allow one | - |
+| `PLIST_Strict` | JSON must be RFC 8259: no comments, single quotes, unquoted keys, trailing commas, raw control characters, bad escapes or unpaired surrogates. The special `CF$` encodings are not converted. For a duplicate key the last value wins, as without the flag. XML and binary property lists refuse duplicate keys. XML still converts `CF$UID` and `CF$Null`, because Apple XML has no other way to hold them | JSON refuses `Data`, `DateString`, `HugeUID` and `Set` instead of encoding them. Apple XML refuses `null` and `Set` (it would otherwise write a `Set` as an array and `null` as `{ CF$Null : true }`) |
+| `PLIST_NoTrailing` | Anything but whitespace after the top-level value is an error. By default it is ignored. In YAML it also refuses a second document, unless `YAML_AllDocs` is set. JSON still allows a trailing comment unless `PLIST_Strict` is also set; XML does not allow one | - |
 | `PLIST_Stricter` | `PLIST_Strict \| PLIST_NoTrailing` | Same as `PLIST_Strict` |
 | `PLIST_SortKeys` | - | Sort dictionary keys with `strcmp`, at every level. By default they are written in the order they were added, which for a loaded file is the order in the file (since 4.4; before that, sorted was the default). TOML writes the plain values of a table before the tables in it, in either order |
 | `PLIST_UnsortedDict` | - | Deprecated. It does nothing, because unsorted is the default since 4.4. With `PLIST_SortKeys` the keys are sorted. The compiler warns where it is used; remove it |
@@ -48,7 +48,7 @@ In the newer formats `PLIST_Strict` means:
 
 | Format | Loading | Saving |
 |---|---|---|
-| YAML | Duplicate keys and unpaired surrogates are errors. `<<` is an ordinary key, and the `CF$` encodings are not converted | `HugeUID` and `Set` are refused |
+| YAML | Duplicate keys, unpaired surrogates, and a closing `]`, `}` or quote that is not indented are errors. `<<` is an ordinary key, and the `CF$` encodings are not converted | `HugeUID` and `Set` are refused |
 | TOML | TOML 1.0 only: no line ends or last comma in `{ }`, no `\e` or `\x`, no times without seconds. Integers must fit in a signed 64-bit number. The `CF$` encodings are not converted | null, `HugeUID`, `Data`, `Set` and integers over 64 bits are refused |
 | NeXTSTEP | Duplicate keys, a missing last `;`, unpaired surrogates and the GNUstep `<*` values are errors. The `CF$` encodings are not converted | null, `HugeUID` and `Set` are refused |
 | INI | The same key twice in a section is an error | - |
@@ -87,6 +87,20 @@ By default the writer stores each distinct string and integer once and refers to
 |---|---|
 | `INI_Typed` | A value that is plainly a number, `true` or `false` loads as a `Huge`, `Real` or `Bool`. By default every value is a string. [Formats](FORMATS.md#ini) has the exact rules |
 
+## YAML options
+
+| Flag | Loading | Saving |
+|---|---|---|
+| `YAML_AllDocs` | Loads every document of the file, not only the first. The result is always an `Array` with one item per document | The object must be an `Array`; each item is written as a document |
+
+With the `CodaAny_` loaders, name the format as well (`PLIST_Yaml | YAML_AllDocs`) if the file can start with `{` or `[`. It is taken for JSON otherwise, and the other formats let this flag pass.
+
+## NeXTSTEP options (writer)
+
+| Flag | Effect |
+|---|---|
+| `NextStep_Strings` | Writes a `.strings` file: `"key" = "value";` lines, without the outer `{ }`. The object must be a `Dictionary` without other containers in it. The loader finds such files by itself, so it needs no flag |
+
 ## Other
 
 * `PLIST_ObjectStream`: the output stream is a Coda-C object that responds to `oPrintf`, not a `FILE *`. The `*_save` functions set it for you.
@@ -101,6 +115,8 @@ By default the writer stores each distinct string and integer once and refers to
     PLIST_Json | JSON_Pretty | PLIST_SortKeys   /* the same text whatever order the keys were added in */
     PLIST_Binary | BINARY_MaxComp      /* smallest bplist */
     PLIST_Yaml | PLIST_Toml            /* CodaAny_Load: only these two */
+    PLIST_Yaml | YAML_AllDocs          /* every document of a YAML file, as an Array */
+    PLIST_NextStep | NextStep_Strings  /* CodaAny_save: a .strings file */
     PLIST_INI | INI_Typed              /* CodaAny_Load: an INI file, with numbers and booleans */
 
 ## Checking flags in your own code

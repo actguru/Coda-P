@@ -14,13 +14,16 @@ the filename is `new.clist` and the format is Coda-C XML.
   Every value is a string; `-typed` before the file name converts numbers, `true` and `false`. INI can't be saved, so give an output format before `-w`.
 * `-ec`, `-ea`, `-eb`, `-ej` set the output format: Coda-C XML, Apple XML, Apple binary, JSON.
   Coda-C XML also keeps strings that are not UTF-8; the others refuse them.
-  `-ey`, `-et`, `-ex`: YAML, TOML, NeXTSTEP text as Xcode writes it.
+  `-ey`, `-et`, `-ex`: YAML, TOML, NeXTSTEP text as Xcode writes it. `-ex -strings` writes a `.strings` file.
 * `-es` sets C source, which cannot be loaded again: `-w:my-set.c` writes a function `my_set_plist()` that returns a new copy of the plist. `-es:NAME` names the function.
 * `-w` writes the file; `-w:FILE` writes elsewhere; `-w:-` writes to stdout.
 * `+/key/path=VALUE` adds or replaces a value; `-/key/path` removes one. Paths use dictionary keys and array indexes, with `+` to append.
+  In a key, `\/` is a slash and `\\` is a backslash: `'+/a\/b=int:1'` sets the key `a/b`. Use single quotes, because the shell also removes backslashes.
+  C programs can use the same [keypaths](API.md#keypaths).
 * If nothing was written, the plist is displayed at the end, as JSON with long items cut. `-d` turns that off.
+* `-info` prints information about the program as JSON, such as its version and build date, and quits. Arguments after it are not used.
 
-Options that change output details use `-` to set and `+` to clear: `-pretty`, `-xhead`, `-xml1`, `-sorted`, `-noes`, `-html`, `-strict`, `-typed`, `-nocomp`, `-maxcomp`.
+Options that change output details use `-` to set and `+` to clear: `-pretty`, `-xhead`, `-xml1`, `-sorted`, `-noes`, `-html`, `-strict`, `-typed`, `-alldocs`, `-strings`, `-nocomp`, `-maxcomp`.
 
 Dictionary keys keep the order they have in the file, and new keys go last. `-sorted` sorts them, in the files written and in the display.
 `-unsorted` was removed in 4.4, because it is now the default.
@@ -61,6 +64,8 @@ The default display is JSON. Long items are cut, and the cut place says how much
     coda-list a.plist +/extra=./b.plist:/section -w:merged.plist   # copy part of another file in
     coda-list in.plist -strict -t                     # test which output formats can hold this plist
     coda-list in.toml -ey -w:out.yaml                 # TOML to YAML
+    coda-list -alldocs k8s.yaml -ej -w:all.json       # every document of a YAML file, as one JSON list
+    coda-list de.json -ex -strings -w:de.strings      # a .strings file; notes in one that is loaded are not kept
     coda-list old.ini -ej -pretty -w:new.json         # INI to JSON, every value a string
     coda-list -ini -typed app.conf -et -w:app.toml    # INI under another name, with numbers and booleans
     coda-list in.json -es -w:settings.c               # C source with settings_plist()

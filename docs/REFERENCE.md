@@ -1,6 +1,6 @@
 # Coda-P function reference
 
-Generated from `coda-p.h` 4.4 and the entries in `entries.txt` by `mangen.py`. Do not edit by hand.
+Generated from `coda-p.h` 4.5 and the entries in `entries.txt` by `mangen.py`. Do not edit by hand.
 
 ## Classes
 
@@ -291,6 +291,24 @@ Reads the folder at `path`. The names are returned in the order the system gives
 
 **Returns.** A new `Array` of `Char` named `path`, that the caller must release with `freeO()`, or `NULL` if the folder cannot be opened.
 
+**Notes.** If `path` starts with `!`, the name of the array gets a `\` before it, because an array whose name starts with `!` loads from Coda-C XML as a `Keyword`. Use `file_folder_name()` to get the path.
+
+See also: [`file_folder_name`](#file_folder_name)
+
+### `file_folder_name`
+
+Get the path of an array that file_Folder made.
+
+```c
+char * file_folder_name(Array array);
+```
+
+Gives the path that `array` was made from, without the `\` that `file_Folder()` puts before a path that starts with `!`. It works also after the array was saved as Coda-C XML and loaded again.
+
+**Returns.** The path, or `NULL` if `array` has no name. It is part of `array`: do not release it, and do not use it after `array` is released or gets another name.
+
+See also: [`file_Folder`](#file_folder)
+
 ### `file_getCs`
 
 Read a line from a FILE.
@@ -344,6 +362,94 @@ printf("%d %d %d\n", PList_oneFormat(PLIST_Json), PList_oneFormat(PLIST_Json | P
 ```
 
 See also: [`PList_chunk_set`](#plist_chunk_set-plist_chunk), [`CodaP_toStream`](#codap_tostream)
+
+## Keypaths
+
+### `PList_getPath`
+
+Get an item of a property list by its path.
+
+```c
+Obj PList_getPath(Obj root, const char *path);
+```
+
+Looks up `path` from the container `root`. A path is a slash and a name for each level, such as `/servers/0/port`. In a `Dictionary` the name is a key, in an `Array` it is an index from 0, and in a `Keyword` it is 0. The path `/` is `root` itself.
+
+In a key, `\/` is a slash and `\\` is a backslash, so the key `a/b` is `/a\/b`. In C source each backslash is written twice.
+
+**Returns.** The item, or `NULL` if it is not there. The item is borrowed: do not release it, and use `keepO()` to hold it longer than its container.
+
+**Errors.** A key that is not there, an index that is not a number or is too large, a path that goes on after a value that is not a container, a path without a slash at the start, a `\` that is not before a slash or another `\`, or a `NULL` argument. `OError()` has the message. If the item is a null in an `Array`, the result is `NULL` and so is `OError()`.
+
+```c
+char *text = "{ servers: [ { name: 'a', port: 80 } ], 'x/y': 'slash' }";
+cleanO Obj plist = CodaP_FromBlock((int)strlen(text), text, 0);
+Obj port = PList_getPath(plist, "/servers/0/port");
+if (port && isa_(port, Huge)) printf("%lld\n", *(Huge)port);
+printf("%s\n", (char *)PList_getPath(plist, "/x\\/y"));
+if (!PList_getPath(plist, "/servers/5")) printf("%s\n", OError());
+```
+
+See also: [`PList_takePath`](#plist_takepath), [`PList_removePath`](#plist_removepath), `Dictionary_subKey(3coda-c)`, `Array_subInt(3coda-c)`
+
+### `PList_takePath`
+
+Set an item of a property list by its path.
+
+```c
+bool PList_takePath(Obj root, const char *path, Obj obj);
+```
+
+Puts `obj` at `path` in the container `root`, and replaces the item that is there. `PList_getPath()` describes the path. In an `Array`, the name `+` or an index equal to the number of items appends. The containers on the way must exist.
+
+The function takes over your reference to `obj`, also when it fails. Pass `keepO()` of an object that you want to keep.
+
+If `obj` is `NULL`, an `Array` gets a null and a `Dictionary` loses the key, as with `Dictionary_takeKey()`. Use `JsonNull_Value()` for a null in a `Dictionary`.
+
+**Returns.** True, or false on error. After an error nothing has changed, and `OError()` has the message.
+
+**Errors.** The path `/`, a container on the way that is not there, a bad index, or a `NULL` `root` or `path`.
+
+**Notes.** Do not put a container into itself: such a plist can't be saved and is never released.
+
+```c
+cleanO Dictionary plist = newO(Dictionary);
+PList_takePath(plist, "/list", newO(Array));
+PList_takePath(plist, "/list/+", Huge_Value(1));
+PList_takePath(plist, "/list/+", Char_Value("two"));
+PList_takePath(plist, "/list/0", Bool_Value(1));
+if (!PList_takePath(plist, "/none/x", Huge_Value(3))) printf("%s\n", OError());
+Json_toStream(stdout, plist, 0);
+printf("\n");
+```
+
+See also: [`PList_getPath`](#plist_getpath), [`PList_removePath`](#plist_removepath), `Dictionary_takeKey(3coda-c)`
+
+### `PList_removePath`
+
+Remove an item of a property list by its path.
+
+```c
+bool PList_removePath(Obj root, const char *path);
+```
+
+Removes the item at `path` from its `Dictionary` or `Array` in `root`, and releases it. `PList_getPath()` describes the path. Items of an `Array` after it move down by one.
+
+**Returns.** True if an item was removed. False if there was nothing to remove or on error. If only the last key of the path is not there, `OError()` is `NULL`; after an error it has the message.
+
+**Errors.** The path `/`, a container on the way that is not there, a bad index, the item of a `Keyword`, or a `NULL` argument.
+
+```c
+char *text = "{ a: [1, 2, 3], b: 4 }";
+cleanO Obj plist = CodaP_FromBlock((int)strlen(text), text, 0);
+PList_removePath(plist, "/a/0");
+PList_removePath(plist, "/b");
+if (!PList_removePath(plist, "/b") && !OError()) printf("no b\n");
+Json_toStream(stdout, plist, 0);
+printf("\n");
+```
+
+See also: [`PList_getPath`](#plist_getpath), [`PList_takePath`](#plist_takepath), `Dictionary_removeKey(3coda-c)`, `Array_removeAt(3coda-c)`
 
 ## Loading
 
@@ -421,7 +527,7 @@ Obj PList_FromBlock(int count, pointer block, uhuge flags);
 
 Parses `count` bytes at `block` as XML. The root tag decides the dialect: `<plist>` is Apple and `<codalist>` is Coda-C. The dialect must be in the allowed set given by the format bits of `flags`. With none set, both are allowed. Input in another format is refused and is not passed on to another loader.
 
-Strings and keys in a `<codalist>` can hold any byte but NUL, and load exactly as they are. In a `<plist>` they must be UTF-8.
+Strings and keys in a `<codalist>` can hold any byte but NUL, and load exactly as they are. In a `<plist>` they must be UTF-8. UTF-16 text that starts with a byte order mark is converted to UTF-8 first.
 
 Flag bits that are not defined are an error. `PLIST_Strict` makes duplicate keys an error; without it the last one wins. `PLIST_NoTrailing` rejects anything but white space after the closing root tag.
 
@@ -494,6 +600,8 @@ Obj ABin_FromBlock(int count, pointer block, uhuge flags);
 ```
 
 Parses `count` bytes at `block` as an Apple binary property list (`bplist0`). Offsets, object counts, references and nesting are checked, and reference cycles are refused. An object referred to more than 60,000 times is copied instead of shared, so the result can always be freed.
+
+If a dictionary has the same key twice, the first value is kept, as in Apple's loader. `PLIST_Strict` makes it an error.
 
 The flags must name no format other than `PLIST_Binary`, and undefined bits are an error.
 
@@ -574,15 +682,17 @@ Obj Yaml_FromBlock(int count, pointer block, uhuge flags);
 Obj Yaml_Load(char *file, uhuge flags);
 ```
 
-`Yaml_FromBlock()` parses `count` bytes at `block` as YAML 1.2, and `Yaml_Load()` reads the file `file`. Only the first document is loaded; `PLIST_NoTrailing` makes a second one an error. An alias refers to the same object as its anchor. A key must be a string.
+`Yaml_FromBlock()` parses `count` bytes at `block` as YAML 1.2, and `Yaml_Load()` reads the file `file`. Only the first document is loaded, and `PLIST_NoTrailing` makes a second one an error. With `YAML_AllDocs` every document is loaded, and the result is always an `Array` with one item per document. An alias refers to the same object as its anchor. A key must be a string.
 
 A `!!binary` value loads as `Data`, and a full date and time as `DateString`. Unless `PLIST_Strict` is set, `<<` merges maps, and the one-key dictionaries `CF$Data`, `CF$Date` and `CF$UID` are converted as in JSON. With it, duplicate keys are an error.
+
+A value with a custom tag loads as a `Keyword`: the word is the tag, and the item is the value without it. `!Ref B` is the same as `Keyword_Value("!Ref",B)`, and the item can also be an `Array` or a `Dictionary`.
 
 If `flags` names formats, `PLIST_Yaml` must be one of them.
 
 **Returns.** A new object that the caller must release with `freeO()`, or `NULL` on error.
 
-**Errors.** Bad flags, a syntax error (the message has a line number), a tag that is not one of the standard ones, an escaped NUL, invalid UTF-8, nesting deeper than 100 levels or more than 1,048,576 nodes.
+**Errors.** Bad flags, a syntax error (the message has a line number), a custom tag on a key, an escaped NUL, invalid UTF-8, nesting deeper than 100 levels or more than 1,048,576 nodes.
 
 ```c
 char *text = "base: &b {x: 1}\nmore:\n  <<: *b\n  y: 2.5\n";
@@ -630,7 +740,7 @@ Obj NextStep_FromBlock(int count, pointer block, uhuge flags);
 Obj NextStep_Load(char *file, uhuge flags);
 ```
 
-`NextStep_FromBlock()` parses `count` bytes at `block` as a NeXTSTEP text property list, such as an Xcode `project.pbxproj`, and `NextStep_Load()` reads the file `file`. A `.strings` file, which has no outer braces, loads as a `Dictionary`.
+`NextStep_FromBlock()` parses `count` bytes at `block` as a NeXTSTEP text property list, such as an Xcode `project.pbxproj`, and `NextStep_Load()` reads the file `file`. A `.strings` file, which has no outer braces, loads as a `Dictionary`. UTF-16 text that starts with a byte order mark, as in many `.strings` files, is converted to UTF-8 first.
 
 Every word is a string, with or without quotes, so numbers load as `Char`. `<0fbd77>` loads as `Data`. GNUstep's typed values, such as `<*I5>`, are accepted unless `PLIST_Strict` is set. With it, duplicate keys and a missing last semicolon are errors too.
 
@@ -660,6 +770,8 @@ Obj INI_Load(char *file, uhuge flags);
 `INI_FromBlock()` parses `count` bytes at `block` as INI, and `INI_Load()` reads the file `file`. Each `[section]` is a `Dictionary` in the top one, which also holds the keys before the first section. A section that comes twice is one section. INI cannot be saved.
 
 Every value is a string, without the white space around it and without a pair of quotes around all of it. A `\` is an ordinary character. A line that starts with `;` or `#` is a comment; after a value it is part of the value.
+
+A line after a key that is indented more than the key is one more line of its value, as in Python's `configparser`. The lines are joined with a line feed, also if they hold a `=` or start with `[`. Empty lines inside the value are kept, and comment lines are left out. Keys that are all indented by the same amount are separate keys.
 
 With `INI_Typed` a value without quotes that is a number as JSON writes it loads as `Huge` or `Real`, and `true` or `false`, in any letter case, as `Bool`. All others stay strings, such as `01234`, `0x1F`, `yes` and a number that is out of range.
 
@@ -900,6 +1012,10 @@ Obj Yaml_save(char *file, Obj cntr, uhuge flags);
 
 `Yaml_toStream()` writes `container` as YAML to `stream`, and `Yaml_save()` to the file `file`. Keys are written in the order they were added, or sorted if `PLIST_SortKeys` is set. A string that a YAML reader could take for something else gets quotes, and text of several lines is written as a `|` block. `Data` is written as `!!binary`.
 
+A `Keyword` whose word is a custom tag, such as `!Ref`, is written as the tag and its item. Any other word is an error.
+
+With `YAML_AllDocs` `container` must be an `Array`, and each item is written as a document of its own.
+
 A `HugeUID` is written as `{CF$UID: n}` and a set as a sequence, or refused if `PLIST_Strict` is set. `flags` must not name a format other than `PLIST_Yaml`.
 
 **Returns.** A non-NULL value on success, or `NULL` on error.
@@ -957,6 +1073,8 @@ Obj NextStep_save(char *file, Obj cntr, uhuge flags);
 `NextStep_toStream()` writes `container` as NeXTSTEP text to `stream`, and `NextStep_save()` to the file `file`. The first line, tabs, quotes and commas are as in the files that Xcode writes. Keys are written in the order they were added, or sorted if `PLIST_SortKeys` is set.
 
 The format has only strings and data. A number, a `DateString` and a `Bool` (`YES` or `NO`) are written as text, and load as strings. A null and a `HugeUID` are written as one-key dictionaries and a set as an array, or refused if `PLIST_Strict` is set. `flags` must not name a format other than `PLIST_NextStep`.
+
+With `NextStep_Strings` the text is that of a `.strings` file: one `"key" = "value";` line per key, without the outer braces and the first line, and with quotes around every key and value. `container` must be a `Dictionary`, and an `Array`, a `Dictionary`, a null or a `HugeUID` in it is an error. An empty `Dictionary` makes an empty file, which the loader refuses.
 
 **Returns.** A non-NULL value on success, or `NULL` on error.
 
@@ -1332,9 +1450,9 @@ Convert text to a one- or two-word Huge.
 Huge Huge2_FromString(char *string);
 ```
 
-Reads an integer from `string`: optional white space, an optional sign, then decimal digits or a `0x` hexadecimal number. Hexadecimal numbers cannot be negative. A value that does not fit in 64 bits becomes a `Huge` of two words.
+Reads an integer from `string`: optional white space, an optional sign, then decimal digits or a `0x` hexadecimal number. A value that does not fit in 64 bits becomes a `Huge` of two words.
 
-**Returns.** A new `Huge` that the caller must release with `freeO()`, or `NULL` on error. The error is an empty value, a repeated sign, a negative hexadecimal number, or a character that is not part of a number.
+**Returns.** A new `Huge` that the caller must release with `freeO()`, or `NULL` on error. The error is an empty value, a repeated sign, a hexadecimal number below -(2^127-1), or a character that is not part of a number.
 
 ```c
 cleanO Huge a = Huge2_FromString("  -42");
