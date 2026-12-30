@@ -1,5 +1,5 @@
 #pragma once
-/* www.coda-c.com  coda-p.h  Version 4.4
+/* www.coda-c.com  coda-p.h  Version 4.5
 
 Copyright (C) 2026 Stephen M. Jones
 
@@ -74,6 +74,8 @@ enum {
 
 	PLIST_ObjectStream = 1ULL<<44,
 	INI_Typed          = 1ULL<<45,
+	YAML_AllDocs       = 1ULL<<46,
+	NextStep_Strings   = 1ULL<<47,
 	PLIST_OTHEROPTS    = 0x7FULL<<44,
 
 	PLIST_ChunkShift   = 51,
@@ -88,7 +90,8 @@ enum {
 	                     | PLIST_NoEncoding | PLIST_NoDoctype | PLIST_NoPVersion
 	                     | JSON_HTML | JSON_NoEscapeSlash | JSON5_NoEscLF
 	                     | BINARY_NoComp | BINARY_MaxComp
-	                     | PLIST_ObjectStream | INI_Typed
+						 | PLIST_ObjectStream | INI_Typed | YAML_AllDocs
+						 | NextStep_Strings
 	                     | PLIST_ChunkMask ),
 	};
 
@@ -229,9 +232,13 @@ Obj CodaP_Load(char *file,uhuge flags);
 void Array_sort(Array array,void *IcmpfunVVC,void *context);
 void Array_sort2(Array array,void *IcmpfunVV);
 Array Char_Split(char* string,char* delimiter);
+Obj PList_getPath(Obj root,const char *path);
+bool PList_takePath(Obj root,const char *path,Obj $CONSUMED obj);
+bool PList_removePath(Obj root,const char *path);
 void defer_call_cleanup(void *vp);
 void defer_NOP(void *vp);
 Array file_Folder(char *path);
+char *file_folder_name(Array array);
 int file_getCs(FILE *f,char *s,int mx);
 Char ToInfo(Obj obj);
 void CodaInfoValue(char *var,Char $CONSUMED value);

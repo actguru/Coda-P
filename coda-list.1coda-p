@@ -1,9 +1,9 @@
-.Dd December 26, 2026
+.Dd December 30, 2026
 .Dt CODA-LIST "" "Coda-P"
 .Os Multiplatform
 .Sh NAME
 .Nm coda-list
-.Nd property list utility (Version 4.4)
+.Nd property list utility (Version 4.5)
 .Sh SYNOPSIS
 .Nm
 .Op option/file ...
@@ -22,7 +22,9 @@ Show encoding flags.
 .It Fl ho
 Show objects types.
 .It Fl c
-Show Copyright (c) information.
+Show Copyright (c) information, and quit.
+.It Fl info
+Print program information as JSON (name, version, build date, website and copyright), and quit.
 .El
 .Pp
 The program works on a single plist and keeps track of a \fIPLIST\fR, \fIFILENAME\fR, \fIFORMAT\fR,
@@ -119,6 +121,10 @@ Load the files that follow, and <stdin>, as INI, whatever their names are. INI l
 "+ini" never loads INI, also not from a name that ends in ".ini".
 .It Fl typed
 In INI, load a value that is plainly a number, true or false as that type. By default every value is a string. (+typed, input)
+.It Fl alldocs
+In YAML, load every document of the files that follow, as an array with one item per document, and save such an array as documents. By default only the first document is loaded. (+alldocs, input/output)
+.It Fl strings
+In NeXTSTEP text, write a .strings file: "key" = "value"; lines without the outer { }. The \fIPLIST\fR must be a dictionary without other containers in it. Such files load without this option. (+strings, output)
 .It Fl nocomp
 Do not compress binary output. (+nocomp)
 .It Fl maxcomp
@@ -161,6 +167,7 @@ Remove the selected component of \fIPLIST\fR.
 Add or replace the selected component with \fIObject\fR.
 .Pp
 A \fIKEYPATH\fR looks like a file-path but the names refer to dictionary keys or array indexes (using "+" to add to an array.  Example: "/key1/0", "/list/+" etc.
+In a key, "\e/" is a slash and "\e\e" is a backslash, so '/a\e/b' is the key "a/b". Use single quotes, because the shell also removes backslashes.
 .Pp
 The current list of \fIObjects\fR follows:
 .Pp

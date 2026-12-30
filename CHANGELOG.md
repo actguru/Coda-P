@@ -3,7 +3,69 @@
 
 ============================================================
 
-## 4.4 (2026-12-27) CURRENT VERSION
+## 4.5 (2026-12-30) CURRENT VERSION
+
+### 🟢 YAML custom tags
+
+- A YAML value with a custom tag, such as `!Ref B` or `!GetAtt [A, B]`, loads as a `Keyword`: the word is the tag and the item is the value. Such files did not load at all. **A program that reads them has to expect a `Keyword`**
+- `Yaml_toStream` and `Yaml_save` write such a `Keyword` back as the tag and its value. A `Keyword` whose word is not a tag is refused, as before
+- The Coda-C XML loader keeps a tag on a list or a dictionary: `<keyword>!GetAtt</keyword>` before an `<array>` loads as a `Keyword` that holds the array. It loaded as an array with the name `!GetAtt`, and saving that as YAML lost the tag. Words that don't start with `!` are names as before
+- `file_Folder` puts a `\` before the name of its array if the path starts with `!`, so that the array does not load as a `Keyword`. The new `file_folder_name` returns the path without it
+- The standard tags, such as `!!int`, work as before. Binary, Apple XML, JSON, TOML and NeXTSTEP still refuse a `Keyword`
+- The YAML loader reads `%TAG` lines. After `%TAG !e! tag:x.org,2026:` the value `!e!y 1` loads as a `Keyword` with the word `!<tag:x.org,2026:y>`, and is saved that way. Such files did not load at all
+
+### 🟢 Keypaths in the library
+
+- New functions `PList_getPath`, `PList_takePath` and `PList_removePath` read, set and remove an item by a path such as `/servers/0/port`, as `coda-list` does. An error returns `NULL` or `false` and sets `OError()`. [docs/API.md](docs/API.md#keypaths) has the rules
+- `coda-list` uses these functions. **In a keypath `\/` is now a slash inside a key and `\\` is a backslash**, so keys with a slash can be reached. A backslash before anything else is an error; it was an ordinary character
+- `coda-list` refuses an array index with anything but digits, such as `1x`, or one that is too large for an integer. It used the digits at the start, and an index of 4294967296 was taken as 0
+
+### 🟢 YAML files with several documents
+
+- New flag `YAML_AllDocs` (bit 46): the YAML loader returns an `Array` with every document of the file, and the writer saves such an `Array` as documents. Without it only the first document is loaded, as before
+- `coda-list -alldocs` does the same (`+alldocs` turns it off)
+
+### 🟢 Saving .strings files
+
+- New flag `NextStep_Strings` (bit 47): `NextStep_save` and `NextStep_toStream` write `"key" = "value";` lines without the outer `{ }`, as in a `.strings` file. Loading such files worked before and needs no flag. Comments are not kept
+- `coda-list -ex -strings` does the same (`+strings` turns it off)
+
+### 🔴 INI values of several lines
+
+- **An indented line after a key is now part of its value**, as in Python's `setup.cfg`. The lines are joined with a line feed. The line has to be indented more than the key, so files that indent every key, such as `.gitconfig`, load as before
+- Most of those files did not load at all, with "no '='". If the indented line had a `=` in it, it loaded as a key of its own. **Files that indent only some of their keys now load differently**
+- [docs/FORMATS.md](docs/FORMATS.md#ini) has the rules
+
+### 🔴 Invalid YAML is refused
+
+- **Some YAML files that loaded before are now an error.** The loader refuses lines inside `[ ]`, `{ }` and quotes that are not indented more than their key, so a forgotten bracket or quote is an error instead of a wrong value. A closing `]`, `}` or quote may still stand at the margin, unless `PLIST_Strict` is set
+- It also refuses a key and its `:` on two lines inside `[ ]`, a tab as indentation after `- ` and in block text, text after `...`, and a `%YAML` line that is repeated or has more on it than the version
+
+### 🟢 Loading the same as macOS
+
+- XML and NeXTSTEP property lists in UTF-16, such as most older `.strings` files, now load if they start with a byte order mark. Saving still writes UTF-8
+- Loading a binary property list that has the same key twice in a dictionary now keeps the first value, as macOS does. It kept the last. With `PLIST_Strict` it is an error, as in the text formats
+- Loading a date with a fraction of a second from a binary property list now drops the fraction, as `plutil` does when it writes XML. It was rounded, so 0.75 seconds became the next second
+- XML property lists that start with `<!DOCTYPE plist SYSTEM "...">`, as very old Mac files do, now load. Only `PUBLIC` was accepted. What is written has not changed
+- Loading NeXTSTEP text keeps `\r\n` and `\r` inside quoted strings, as macOS does and as the XML loader already did. They became `\n`
+
+### 🟢 Fixes
+
+- A `//` comment in JSON5 now ends at a carriage return too, as the JSON5 standard says. In a file with old Mac line ends it ran on to the next line feed, so the values in between were lost without an error. XML with such comments had the same fault
+- XML property lists with `<key/>`, an empty dictionary key, now load, as on macOS. Only `<key></key>` did
+- XML property lists with a negative hexadecimal integer, such as `<integer>-0x10</integer>`, now load, as on macOS. `Huge2_FromString` takes such numbers too, and so does `<*I-0x10>` in NeXTSTEP text
+
+### 🟢 coda-list, tests and docs
+
+- `coda-list -c` quits after it prints the copyright and version information. Arguments after it are not used
+- `coda-list -info` prints information about the program as JSON: its name, version, build date, website and copyright
+- `coda-list -i` must be written exactly so. Any argument that started with `-i` and was not another option worked as `-i`
+- The tests run with clang on Linux
+- `docs/LIMITS.md` says what Coda-C 4.5 changes for files with keys made to collide
+
+============================================================
+
+## 4.4 (2026-12-27)
 
 ### 🔴 Dictionary keys are no longer sorted by default
 

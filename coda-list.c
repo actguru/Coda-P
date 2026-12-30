@@ -21,7 +21,7 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 
 	#define QWebsite "www.coda-c.com"
 	#define QCopyYears	"2026"
-	#define QVersion	"4.4"
+	#define QVersion	"4.5"
 
 	#define CODA_C_RAW  1
 	#include "./coda-p.h"
@@ -41,6 +41,7 @@ huge cs_toHuge(const char* str);
 Char obj_xmlTag(Obj obj);
 Char obj_ToString(Obj obj);
 Char obj_FromString(Obj obj,char *string);
+int info_out(void);
 void PList_Diag2Level2(Obj list,FILE *os,int maxlevel,bool sorted);
 void PList_ShortJson(Obj list,FILE *os,int maxlevel,int maxarray,bool sorted);
 Data stdin_read(void);
@@ -86,9 +87,10 @@ void about() {
 	printf("    -l:#   Show the first # items of an array for -dn & -dw (10), -l:0 cuts nothing\n");
 	printf("    -p:#   Show # levels for -dn, -dw & -dl (10)\n");
 	printf("\n");
-	printf("    -c     Display copyright and version information\n");
+	printf("    -c     Display copyright and version information, and quit\n");
 	printf("    -n     Output a newline\n");
 	printf("    -i     Display info: filename, top object, & mode\n");
+	printf("    -info  Display program information as JSON, and quit\n");
 	printf("    -t     Test plist for all output formats\n");
 	printf("    -q     Quit\n");
 
@@ -121,11 +123,14 @@ void aboute() {
 	printf("    -nocomp    Do not compress Binary output    (+nocomp)\n");
 	printf("    -maxcomp   Maximize compression for Binary  (+maxcomp)\n");
 	printf("    -html      Only escape / if </ for JSON     (+html)\n");
+	printf("    -strings   NeXTSTEP: write a .strings file, without the outer { } (+strings)\n");
+	printf("    -nelf      Do not esc linefeed & add white  (+nelf) Warning: nonstandard JSON5 mode\n");
 	printf("\n");
 	printf("  Input Options\n");
 printf("    -ini       Load the files that follow, and <stdin>, as INI. INI is not found from the contents\n");
 printf("    +ini       Never load INI. By default only a file name that ends in .ini is loaded as INI\n");
 printf("    -typed     INI: numbers, true and false get their own type; without it all are strings (+typed)\n");
+printf("    -alldocs   YAML: load every document, as an array, and save an array as documents (+alldocs)\n");
 	printf("    -strict    Follow each format's standard: JSON5 input, duplicate keys in XML and YAML,\n");
 	printf("               and other extras are errors; no CF$ conversion of <uid>, <date>, & <data>\n");
 	printf("    +strict    Load the extras, and convert the CF$ dictionaries (default)\n");
@@ -141,6 +146,7 @@ void abouto() {
 	printf("  Assignments:\n");
 	printf("    Use '+' to add array elements\n");
 	printf("    /key/+\n");
+	printf("  In a key, write a slash as \\/ and a backslash as \\\\\n");
 	printf("\n");
 	printf("New Object types:\n");
 	printf("    array (a new container)\n");
@@ -235,7 +241,7 @@ void abouto() {
 			ei (_ display==10) PList_Diag2Level2(_ plist,stdout,(_ printlevel<0 ? 10 : _ printlevel),sorted!=0);
 			ei (_ display>5) {
 				huge modes[]={ PLIST_Yaml, PLIST_Toml, PLIST_NextStep, PLIST_CSource };
-				if (!savestream(self,stdout,modes[_ display-6]|sorted))
+				if (!savestream(self,stdout,modes[_ display-6]|sorted|(_ savemode & NextStep_Strings)))
 					Quit_("Error: %s",OError());
 				}
 			else PList_ShortJson(_ plist,stdout,_ printlevel,_ printarray,sorted!=0);
@@ -317,6 +323,7 @@ void abouto() {
 	init(self);
 	for(int j=1;j<argc;++j) { char *arg=args[j];
 		if (cs_exactCap("-h",arg)) about();
+		ei (cs_exactCap("-info",arg)) return info_out();
 		ei (cs_exact("-v",arg))  _ verbose=1;
 		ei (cs_exact("+v",arg))  _ verbose=0;
 
@@ -364,6 +371,10 @@ void abouto() {
 		ei (cs_exact("+ini",arg))       _ ini=0;
 		ei (cs_exact("-typed",arg))     _ savemode |=  INI_Typed;
 		ei (cs_exact("+typed",arg))     _ savemode &= ~INI_Typed;
+		ei (cs_exact("-alldocs",arg))   _ savemode |=  YAML_AllDocs;
+		ei (cs_exact("+alldocs",arg))   _ savemode &= ~YAML_AllDocs;
+		ei (cs_exact("-strings",arg))   _ savemode |=  NextStep_Strings;
+		ei (cs_exact("+strings",arg))   _ savemode &= ~NextStep_Strings;
 		ei (cs_exact("-noes",arg))      _ savemode |=  JSON_NoEscapeSlash;
 		ei (cs_exact("+noes",arg))      _ savemode &= ~JSON_NoEscapeSlash;
 
@@ -380,6 +391,7 @@ void abouto() {
 		ei (cs_exact("-c",arg)) {
 			vi_about(0);
 			codac_versions();
+			return(0);
 			}
 		ei (cs_prefix("+/",arg)) setitem(self,arg+1);
 		ei (cs_prefix("-/",arg)) delitem(self,arg+1);
@@ -387,7 +399,7 @@ void abouto() {
 		ei (cs_exact("-w:-",arg)) writeplist(self,0);
 		ei (cs_prefix("-w:",arg)) writeplist(self,arg+3);
 		ei (cs_prefix("-f:",arg)) { freeO(_ filename); _ filename=Char_Value(arg+3); }
-		ei (cs_prefix("-i",arg))  {
+		ei (cs_exact("-i",arg))  {
 			printf(">>> file: %s, top: %s, mode: 0x%16llx\n",_ filename,kindO(_ plist),(uhuge)outflags(self));
 			}
 
@@ -534,41 +546,10 @@ void abouto() {
 		return(obj);
 		}
 
-	static Obj getwhere(Array list,int getobj,Obj root,char *diagpath) {
-		int nel=Array_count(list);
-		if (nel<=0) Quit_("*** getwhere; with empty array?");
-		Obj where=root;
-		for(int j=0;j<(getobj?nel:nel-1);++j) {
-			Obj next=0; Char item=Array_sub(list,j);
-			if (isa_(where,Dictionary)) next=Dict_sub(where,item);
-			ei (isa_(where,Array)) {
-				int cc=(*item);
-				if (cc<'0' || cc>'9') Quit_("*** where; indexing array w/o bad value(%s)",item);
-				int inx=cs_toInt4(item);
-				int nnn=Array_count(where);
-				if (inx<0 || inx>=nnn) Quit_("*** where; bad array index(%d).",inx);
-				next=Array_sub(where,inx);
-				}
-			ei (isa_(where,Keyword)) {
-				if (!cs_exact("0",item)) Quit_("*** where; indexing keyword bad value(%s), use: '0'",item);
-				next= ((Keyword)where)->item;
-				}
-			if (getobj && j==nel-1) return(next);
-			if (!next) Quit_("*** where; invalid path? (%s)",diagpath);
-			ei (isa_(next,Dictionary)) ;
-			ei (isa_(next,Array)) ;
-			ei (isa_(next,Keyword)) ;
-			else Quit_("*** where; path to non-container? (%s)",diagpath);
-			where=next;
-			}
-		return(where);
-		}
-
 	static Obj getref(char *str,Obj root) {
-		if (cs_exact("/",str)) return(root);
-		if (*str!='/') Quit_("*** getref; bad component(%s) must start with slash.",str);
-		cleanO Array list=Char_Split(str+1,"/");
-		return getwhere(list,1,root,str);
+		Obj obj=PList_getPath(root,str);
+		if (!obj && OError()) Quit_("*** %s.",OError());
+		return(obj);
 		}
 
 	static void setitem(Self self,char *str) {
@@ -578,59 +559,16 @@ void abouto() {
 		temp[pos]=0; char *val=temp+pos+1;
 		Obj obj=makeobject(self,val);
 		if (cs_exact("/",temp)) { freeO(_ plist); _ plist=obj; return; }
-		if (*temp!='/') Quit_("*** setitem; bad component(%s) must start with slash.",temp);
-		cleanO Array list=Char_Split(temp+1,"/");
-		int nel=Array_count(list);
-		Obj where=getwhere(list,0,_ plist,temp);
-		Char last=Array_sub(list,nel-1);
-		if (isa_(where,Dictionary)) {
-			if (_ verbose && !obj)
-				Msg_("--- null adds no key(%s) to a dictionary, use jsonnull ---",last);
-			Dict_take(where,last,obj);
-			}
-		ei (isa_(where,Array)) {
-			int nnn=Array_count(where);
-			int cc=(*last);
-			int inx=cs_toInt4(last);
-			if (cc=='+') inx=nnn;
-			ei (cc<'0' || cc>'9') Quit_("*** indexing array w/o bad value(%s)",last);
-			if (inx<0 || inx>nnn) Quit_("*** bad array index(%d).",inx);
-			ei (inx==nnn) Array_addObject(where,obj);
-			else Array_replaceAt(where,inx,obj);
-			freeO(obj);
-			}
-		ei (isa_(where,Keyword)) {
-			if (!cs_exact("0",last)) Quit_("*** Keyword index is not '0'(%s).",last);
-			Keyword kkk=where;
-				freeO(kkk->item); kkk->item=obj;
-			}
-		else Quit_("*** assignment ref is not a container: dict,array,keyword(%s).",temp);
+		if (!PList_takePath(_ plist,temp,obj)) Quit_("*** %s.",OError());
+		if (_ verbose && !obj && !cs_suffix("/+",temp) && !PList_getPath(_ plist,temp) && OError())
+			Msg_("--- null adds no key(%s) to a dictionary, use jsonnull ---",temp);
 		}
 
 	static void delitem(Self self,char *str) {
 		if (cs_exact("/",str)) { freeO(_ plist); _ plist=newO(Dictionary); return; }
-		if (*str!='/') Quit_("*** delitem; bad component(%s) must start with slash.",str);
-		cleanO Array list=Char_Split(str+1,"/");
-		int nel=Array_count(list);
-		Obj where=getwhere(list,0,_ plist,str);
-		Char last=Array_sub(list,nel-1);
-		if (isa_(where,Dictionary)) {
-			if (_ verbose && !Dict_sub(where,last))
-				Msg_("--- can't remove undefined key(%s)? ---",last);
-			Dictionary_removeKey(where,last);
-			}
-		ei (isa_(where,Array)) {
-			int nnn=Array_count(where);
-			int cc=(*last);
-			int inx=cs_toInt4(last);
-			if (cc<'0' || cc>'9') Quit_("*** delitem; indexing array w/o bad value(%s)",last);
-			if (inx<0 || inx>=nnn) Quit_("*** delitem; bad array index(%d).",inx);
-			Array_removeAt(where,inx);
-			}
-		ei (isa_(where,Keyword)) {
-			Quit_("*** you can't remove Keyword's item, just remove the Keyword.");
-			}
-		else Quit_("*** referencing non-container: dict,array,keyword(%s)?",str);
+		if (PList_removePath(_ plist,str)) return;
+		if (OError()) Quit_("*** %s.",OError());
+		if (_ verbose) Msg_("--- can't remove undefined key(%s)? ---",str);
 		}
 
 huge cs_toHuge(const char* str) {
@@ -918,5 +856,23 @@ Data stdin_read() {
 	if (!data) Quit_("%s; FileMem_ToData() Error?",__func__);
 
 	return(data);
+	}
+
+int info_out(void) {
+	printf("{\n");
+		#define QBuild __DATE__
+	printf("  \"Build\" : \"" QBuild "\",\n");
+
+	printf("  \"Copyright\" : \"Copyright (c) " QCopyYears " Stephen M. Jones, Affero GPL 3.\",\n");
+	printf("  \"Description\" : \"Coda-C Property List Utility\",\n");
+	printf("  \"Executable\" : \"coda-list\",\n");
+	printf("  \"Identifier\" : \"com.coda-c.coda-list\",\n");
+
+	printf("  \"ProductName\" : \"Coda-C Toolbox\",\n");
+	printf("  \"Version\" : \"" QVersion "\",\n");
+	printf("  \"Website\" : \"" QWebsite "\"\n");
+	printf("  }\n");
+
+	return(0);
 	}
 

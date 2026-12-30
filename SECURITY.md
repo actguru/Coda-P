@@ -10,8 +10,8 @@ The table below outlines which versions of the project currently receive securit
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 4.4.x   | :white_check_mark: |
-| < 4.4   | :x:                |
+| 4.5.x   | :white_check_mark: |
+| < 4.5   | :x:                |
 
 ## Reporting a Vulnerability
 

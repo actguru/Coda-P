@@ -72,12 +72,11 @@ opt-in functions that need `CODA_C_RAW` defined as 1 before `coda-p.h` is includ
 
 ## 🟠 Release notes XML:
 
-1. "\<key/\>" is not allowed for blank dictionary keys.
-2. XML attributes like aaa in ( \<true aaa="x" /\> ) are not allowed.
-3. Set is serialized to Array for Apple XML.
-4. \<null\> is encoded as { CF$Null : true } for Apple XML.
-5. Coda-C XML keeps any C string, UTF-8 or not, in values and in dictionary keys.  Apple XML refuses text that is not UTF-8.
-6. Coda-C XML is written without the \<?xml ... encoding="UTF-8"?\> line since 4.3.  Files that have it still load.
+1. XML attributes like aaa in ( \<true aaa="x" /\> ) are not allowed.
+2. Set is serialized to Array for Apple XML.
+3. \<null\> is encoded as { CF$Null : true } for Apple XML.
+4. Coda-C XML keeps any C string, UTF-8 or not, in values and in dictionary keys.  Apple XML refuses text that is not UTF-8.
+5. Coda-C XML is written without the \<?xml ... encoding="UTF-8"?\> line since 4.3.  Files that have it still load.
 
 ## 🟠 Release notes JSON:
 

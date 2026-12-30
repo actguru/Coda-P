@@ -20,7 +20,7 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 */
 	#define QWebsite "www.coda-c.com"
 	#define QCopyYears	"2026"
-	#define QVersion	"4.4"
+	#define QVersion	"4.5"
 
 	#define _GNU_SOURCE 1
 
@@ -51,6 +51,8 @@ along with Coda-P. If not, see <https://www.gnu.org/licenses/>.
 pointer FileMem_streamError(FileMem self,uhuge flags);
 Obj CLIst_leafToClass(char *xmltag);
 bool CList_leafClass(Obj obj);
+bool isUtf16(int count,pointer block);
+Char utf16_ToText(int count,pointer block);
 int PList_cdata_move(char *dest,char *sour,int remain,int *bytes);
 Obj PLIst_leafToClass(char *xmlkind,bool apple);
 bool PList_leafClass(Obj obj,bool apple);
@@ -58,6 +60,11 @@ bool PList_stringDecode(char *string,int *errPos);
 char* PList_stringEncode(int bufsize,char *buffer,char *a,Char *extra,bool amp38);
 int $FORMAT23 FILE_printf(FILE *os,const char *format,...);
 Obj Unique_obj(Obj uniquer,Obj obj,bool *isadup,uhuge flags);
+bool Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags);
+Huge negativeHex(char *digits);
+int json5Space(const uchar *s,int room);
+Obj cfDateData(Keyword key);
+char* Json_stringEncode(int bufsize,char *buffer,char *a,Char *extra,uhuge flags);
 int white_comm_skip(int pos,int count,pointer block,bool skipcomm);
 
 #if !_WIN32
@@ -388,8 +395,7 @@ Huge Huge2_FromString(char *string) {
 	if (cc=='+' || cc=='-') OAbort("Multiple signs for <integer>");
 	if (!cc_is09(cc)) OAbort("<integer> must start with a digit");
 	if (cc=='0' && (str[1]=='x' || str[1]=='X')) {
-		if (neg) OAbort("Negative Hex value?");
-		return Huge2_FromHex(str+2);
+		return (neg ? negativeHex(str+2) : Huge2_FromHex(str+2));
 		}
 	char *end=0; errno=0;
 	uhuge uval=coda_strtoull(str,&end,10);
@@ -1042,7 +1048,7 @@ $boot(CList) {
 		unsigned char* blob;
 		int lno,pos,blobNel,iLevel,nodes;
 		char a[ALEN+16];
-		bool apple;
+		bool apple,wide;
 		uhuge flags;
 		} *PLPTR1;
 	#undef  Self
@@ -1088,7 +1094,7 @@ static pointer ptrToken(Self self,int Flags) {
 			if (cc=='/') {
 				int ncc=ptr_getCc(self);
 				if (ncc=='/') {
-					while(1) { ncc=ptr_getCc(self); if (ncc=='\n' || ncc==EOF) break; }
+					while(1) { ncc=ptr_getCc(self); if (ncc=='\n' || ncc=='\r' || ncc==EOF) break; }
 					cc='\n';
 					}
 				}
@@ -1125,6 +1131,7 @@ static pointer ptrToken(Self self,int Flags) {
 	}
 	static char *plistParts4[]={
 		"!DOCTYPE plist PUBLIC",
+		"!DOCTYPE plist SYSTEM",
 		"!DOCTYPE codalist SYSTEM",
 		NULL};
 
@@ -1133,6 +1140,11 @@ static pointer ptrToken(Self self,int Flags) {
 		" version='1.0' encoding='^utf-8'",
 		" version='1.0' standalone='$'",
 		" version='1.0' encoding='^utf-8' standalone='$'",
+		NULL};
+
+	static char *xmlHeaders16[]={
+		" version='1.0' encoding='^utf-16'",
+		" version='1.0' encoding='^utf-16' standalone='$'",
 		NULL};
 
 	static char *skipWhite(char *str) { while(cc_isWhite(*str)) ++str; return(str); }
@@ -1152,15 +1164,16 @@ static pointer ptrToken(Self self,int Flags) {
 		return(cs_exact(skipWhite(str),"?"));
 		}
 
-	static bool xmlHeaderOk(char *str) {
+	static bool xmlHeaderOk(char *str,bool wide) {
 		for(char **pat=xmlHeaders;*pat;++pat) if (xmlHeaderIs(*pat,str)) return(1);
+		if (wide) for(char **pat=xmlHeaders16;*pat;++pat) if (xmlHeaderIs(*pat,str)) return(1);
  		return(0);
  		}
 
 	static pointer ptrLoadTop(Self self) {
 		if (!ptrToken(self,2)) return(0);
 		if (cs_prefix("?xml",_ a)) {
-			if (!xmlHeaderOk(_ a+4))
+			if (!xmlHeaderOk(_ a+4,_ wide))
 				abortP("wrong 1st token: <?xml?> must have version 1.0, "
 					   "then if present encoding UTF-8, then standalone yes or no.");
 			if (!ptrToken(self,2)) return(0);
@@ -1168,6 +1181,7 @@ static pointer ptrToken(Self self,int Flags) {
 		if (cs_prefix("!DOC",_ a)) {
 			if (cs_prefix(plistParts4[0],_ a)) 	;
 			ei (cs_prefix(plistParts4[1],_ a)) 	;
+			ei (cs_prefix(plistParts4[2],_ a)) 	;
 			else abortP("wrong 2nd token lhs: DOCTYPE plist | DOCTYPE codalist.");
 			if (!ptrToken(self,2)) return(0);
 			}
@@ -1239,14 +1253,17 @@ static pointer ptrToken(Self self,int Flags) {
 		while(1)	{
 			if (!ptrToken(self,0)) return(0);
 			if (cs_exact(_ a,"/dict")) break;
-			if (!cs_exact(_ a,"key")) abortP("DictLoad: entries must start with <key> got <%s>",_ a);
-			Char extra=0; if (!ptrLoadKey(self,&extra)) return(0);
+			bool nokey=cs_exact(_ a,"key/");
+			if (!nokey && !cs_exact(_ a,"key")) abortP("DictLoad: entries must start with <key> got <%s>",_ a);
+			Char extra=0;
+			if (nokey) *_ a=0;
+			ei (!ptrLoadKey(self,&extra)) return(0);
 			cleanO Char key=(extra ? extra : Char_Value(_ a));
 				if (_ apple && uc_faults(key)) abortP("Non-UTF8 dict:key(%s)",key);
 				if (hasFlag(PLIST_Strict) && Dict_sub(dict,key)) abortP("Strict: duplicate key '%.40s'",key);
 
-			if (!ptrToken(self,1)) return(0);
-			if (!cs_exact(_ a,"/key")) abortP("DictLoad: key ending token error </key> got <%s>",_ a);
+			if (!nokey && !ptrToken(self,1)) return(0);
+			if (!nokey && !cs_exact(_ a,"/key")) abortP("DictLoad: key ending token error </key> got <%s>",_ a);
 			Obj obj=ptrLoadItem(self,0); if (!obj) return(0);
 			if (obj==aNull) obj=JsonNull_Value();
 			Dict_take(dict,key,obj);
@@ -1316,7 +1333,7 @@ static pointer ptrToken(Self self,int Flags) {
 			if (*_ a!='/' || !cs_exact(_ a+1,"keyword"))
 				abortP("Keyword: end token </%s> got <%s>","keyword",_ a);
 			Obj obj=ptrLoadItem(self,0); if (!obj) return(0);
-			if (OResponds(obj,set_name)) {
+			if (*kkk->word!='!' && OResponds(obj,set_name)) {
 				obj_(set_name,obj,kkk->word);
 				if (isa_(obj,Array) && cs_exact(kkk->word,Os_Set)) Array_toaSet(obj);
 				return(obj);
@@ -1368,13 +1385,40 @@ static pointer ptrToken(Self self,int Flags) {
 huge PList_lastLoadType() { return(PList_lastLoadTypeThread); }
 void PList_set_lastLoadType(huge flag) { PList_lastLoadTypeThread=flag; }
 
+bool isUtf16(int count,pointer block) {
+	unsigned char *cp=block;
+	if (count<2) return(0);
+	if (cp[0]==0xFE && cp[1]==0xFF) return(1);
+	return(cp[0]==0xFF && cp[1]==0xFE && !(count>=4 && !cp[2] && !cp[3]));
+	}
+
+Char utf16_ToText(int count,pointer block) {
+	unsigned char *cp=block; int lo=(cp[0]==0xFE); int nel=count/2-1;
+	if (count&1) OAbort("UTF-16 text with an odd number of bytes.");
+	if (nel>(Memory_alocO_max()-4)/4) OAbort("UTF-16 text of %d characters is too large.",nel);
+	cp+=2;
+
+	cleanC Char raw=allocC(((size_t)nel+1)*2);
+	unsigned short *u16=(unsigned short*)raw;
+	for(int j=0;j<nel;++j) u16[j]=(unsigned short)((cp[2*j+1-lo]<<8)|cp[2*j+lo]);
+	while(nel && !u16[nel-1]) --nel;
+	for(int j=0;j<nel;++j) if (!u16[j]) OAbort("NUL inside the UTF-16 text (offset %d).",2*j+2);
+
+	int faults=0; Char text=u2_ToUc(u16,nel,&faults);
+	if (faults) { freeO(text); OAbort("UTF-16 text with %d unpaired surrogates.",faults); }
+	return(text);
+	}
+
 Obj PList_FromBlock(int count,pointer block,uhuge flags) {
 
 	if (flags&~PLIST_KNOWN) OAbort("bad flags 0x%llx for XML.",flags);
 
 	if (!block) OAbort("Null data!");
 
-	if (count>=3 && 0==cs_blockCmp(block,BOMx3,3)) { block=(char *)block+3; count-=3; }
+	bool wide=isUtf16(count,block);
+	cleanO Char text=(wide ? utf16_ToText(count,block) : 0);
+	if (wide) { if (!text) return(0); block=text; count=cs_length(text); }
+	ei (count>=3 && 0==cs_blockCmp(block,BOMx3,3)) { block=(char *)block+3; count-=3; }
 
 	for(int j=0;j<count;++j) {
 		int cc= *(Char)(block+j);
@@ -1388,6 +1432,7 @@ Obj PList_FromBlock(int count,pointer block,uhuge flags) {
 	Self self=alocS(sizeat(Self));
 		_ blob=block;
 		_ blobNel=count;
+		_ wide=wide;
 		_ flags=flags;
 	if (_ blobNel<16) abortP("Not enough data!");
 
@@ -1934,7 +1979,7 @@ enum {  MarkerNull=0x00, MarkerFalse=0x08, MarkerTrue=0x09, MarkerFill=0x0F, Mar
 	typedef struct { uchar magicXXX[6],versionXXX[2]; } Header;
 
 	typedef struct PLPTR3_ { uchar* blob; int blobNel; Trailer ender; Obj *cache; unsigned int *uses;
-		huge nodes,text; } *PLPTR3;
+		huge nodes,text; uhuge flags; } *PLPTR3;
 	#undef  Self
 	#define Self PLPTR3
 
@@ -2017,6 +2062,7 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 	Self self=alocS(sizeat(Self));
 		_ blob=block;
 		_ blobNel=count;
+		_ flags=flags;
 	if (!block) abortF("null block");
 	if (_ blobNel<(int)sizeof(_ ender)+(int)sizeof(Header)+1) abortF("file too small");
 		if (!bplistTop(self)) return(0);
@@ -2072,11 +2118,13 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 			uhuge k=getint(args+j*refWidth,refWidth);
 			if (k>=numObjects) abortF("BP: Dict: Key range error %llu/%llu.",k,numObjects);
 			cleanO Char key=bplistObject(self,(int)k,level,1); if (!key) return(0);
+			if (hasFlag(PLIST_Strict) && Dict_sub(dict,key)) abortF("Strict: duplicate key '%.40s'",key);
 
 			k=getint(args+(nel+j)*refWidth,refWidth);
 			if (k>=numObjects) abortF("BP: Dict: Obj range error %llu/%llu.",k,numObjects);
 			Obj obj=bplistObject(self,(int)k,level,0); if (!obj) return(0);
 
+			if (Dict_sub(dict,key)) { if (obj!=ANull) freeO(obj); continue; }
 			if (obj==ANull) obj=JsonNull_Value();
 			Dict_take(dict,key,obj);
 			}
@@ -2219,8 +2267,8 @@ Obj ABin_FromBlock(int count,pointer block,uhuge flags) {
 				uint64_t bits8=getint(cp,8); double dval; memcpy(&dval,&bits8,sizeof(dval));
  				if (nib1==MarkerReal) return Real_Value(dval);
 
-				if (!(dval>=-63145526400.0 && dval<=252423993599.0)) abortF("BPO; date out of range.");
-				time_t clock=(time_t)llround(dval)+delta_1970_2001;
+				if (!(dval>=-63145526400.0 && dval<252423993600.0)) abortF("BPO; date out of range.");
+				time_t clock=(time_t)floor(dval)+delta_1970_2001;
 				struct tm tmbuf; struct tm *when=bpGmtime(&clock,&tmbuf);
 				if (!when) abortF("BPO; bad gmtime.");
 				return DateString_FromGmtime(when); }
@@ -2664,17 +2712,17 @@ bool Json_data2os(oPrintf jprintf,pointer stream,char *str,uhuge flags) {
 	static ConstChar kColon=Os(":");
 	static ConstChar kComma=Os(",");
 
-	static Huge negativeHex(char *digits) {
-		Huge self=Huge2_FromHex(digits); if (!self) return(0);
-		uhuge low=(uhuge)self[0];
-		if (sizeO(self)==sizeof(huge)) { *self=(huge)(0-low); return(self); }
-		uhuge high=(uhuge)self[1];
-		if (high>>63) { freeO(self); OAbort("Bad Value or Range for <integer>"); }
-		if (high==0 && low==(1ULL<<63)) { freeO(self); return Huge_Value((huge)low); }
-		self[0]=(huge)(0-low);
-		self[1]=(huge)(~high+(low==0));
-		return(self);
-		}
+Huge negativeHex(char *digits) {
+	Huge self=Huge2_FromHex(digits); if (!self) return(0);
+	uhuge low=(uhuge)self[0];
+	if (sizeO(self)==sizeof(huge)) { *self=(huge)(0-low); return(self); }
+	uhuge high=(uhuge)self[1];
+	if (high>>63) { freeO(self); OAbort("Bad Value or Range for <integer>"); }
+	if (high==0 && low==(1ULL<<63)) { freeO(self); return Huge_Value((huge)low); }
+	self[0]=(huge)(0-low);
+	self[1]=(huge)(~high+(low==0));
+	return(self);
+	}
 
 int json5Space(const uchar *s,int room) {
 	if (room>=1 && (s[0]=='\v' || s[0]=='\f')) return(1);
@@ -2933,7 +2981,6 @@ Obj cfDateData(Keyword key) {
 				return Real_Value(dval);
 			return jsnCheck(self,Huge2_FromString(buf));
  			}
-		if (hex && *string=='-') return jsnCheck(self,negativeHex(string+3));
 		return jsnCheck(self,Huge2_FromString(string));
 		}
 
@@ -2998,7 +3045,7 @@ Obj cfDateData(Keyword key) {
 			int stars=0;
 			while(1) {
 				cc=jsn_getCc(self); if (cc==EOF) break;
-				if (toeol && cc=='\n') break;
+				if (toeol && (cc=='\n' || cc=='\r')) break;
 				if (!toeol) {
 					if (stars && cc=='/') break;
 					if (cc=='*') ++stars;
@@ -3449,6 +3496,13 @@ Obj CodaP_FromBlock(int count,pointer block,uhuge flags) {
 	if (!block || count<0) OAbort("Null data!");
 	huge formats=hasFlag2(PLIST_FORMATS);
 
+	if (isUtf16(count,block)) {
+		cleanO Char text=utf16_ToText(count,block); if (!text) return(0);
+		if (!isxml(cs_length(text),text)) OAbort("UTF-16 text loads only as Apple XML or a NeXTSTEP plist.");
+		if (formats==0 || hasFlag2(PLIST_Apple|PLIST_Coda_C)) return PList_FromBlock(count,block,flags);
+		OAbort("XML file, but XML was not allowed.");
+		}
+
 	if (isbin(count,block)) {
 		if (formats==0 || hasFlag2(PLIST_Binary)) return ABin_FromBlock(count,block,flags);
 		OAbort("binary file, but binary was not allowed.");
@@ -3485,7 +3539,7 @@ int white_comm_skip(int pos,int count,pointer block,bool skipcomm) {
 			int commpos=pos-1;
 			cc=getCc(); if (cc==EOF) return(commpos);
 			if (cc=='/') {
-				while((cc=getCc())!=EOF && cc!='\n') ;
+				while((cc=getCc())!=EOF && cc!='\n' && cc!='\r') ;
 				if (cc==EOF) return(pos);
 				continue;
 				}
@@ -3525,6 +3579,137 @@ Array Char_Split(char* string,char* delimiter) {
 	return(array);
 	}
 
+	#define pathError(...) pathFail(path,Char_F(__VA_ARGS__))
+
+	static Obj pathFail(const char *path,Char $CONSUMED text) {
+		cleanO Char msg=text;
+		OAbort("path(%.80s): %s",path,msg);
+		}
+
+	static bool pathCheck(Obj root,const char *path) {
+		if (!root) OAbort("path: no plist");
+		if (!path) OAbort("path: no path");
+		if (*path!='/') return pathError("must start with a slash");
+		for(const char *cp=path;*cp;++cp) {
+			if (*cp!='\\') continue;
+			++cp;
+			if (*cp!='/' && *cp!='\\') return pathError("a \\ must be followed by / or \\");
+			}
+		return(1);
+		}
+
+	static char *pathName(char **rest) {
+		char *name=*rest,*to=name,*cp=name;
+		for(;*cp && *cp!='/';++cp) {
+			if (*cp=='\\') ++cp;
+			*to++=*cp;
+			}
+		*rest=(*cp ? cp+1 : 0);
+		*to=0;
+		return(name);
+		}
+
+	static int pathIndex(const char *name,int count) {
+		huge index=0;
+		if (!*name) return(EOF);
+		for(;*name;++name) {
+			if (!cc_is09(*name)) return(EOF);
+			if (index<count) index=index*10+(*name-'0');
+			}
+		return( index<count ? (int)index : EOF );
+		}
+
+	static bool pathStep(Obj where,char *name,Obj *item,const char *path) {
+		if (isa_(where,Dictionary)) {
+			*item=Dict_sub(where,name);
+			if (!*item) return pathError("no key '%.40s'",name);
+			}
+		ei (isa_(where,Array)) {
+			int count=Array_count(where),index=pathIndex(name,count);
+			if (index<0) return pathError("bad index '%.40s' for an array of %d",name,count);
+			*item=Array_sub(where,index);
+			}
+		ei (isa_(where,Keyword)) {
+			if (!cs_exact("0",name)) return pathError("bad index '%.40s' for a Keyword, use 0",name);
+			*item=Keyword_item(where);
+			}
+		else return pathError("no container to look up '%.40s' in",name);
+		return(1);
+		}
+
+	static Obj pathHolder(Obj root,char *copy,char **last,const char *path) {
+		char *rest=copy+1;
+		while(1) {
+			*last=pathName(&rest);
+			if (!rest) return(root);
+			if (!pathStep(root,*last,&root,path)) return(0);
+			if (!root) return pathError("'%.40s' is null, not a container",*last);
+			}
+		}
+
+	static char *pathCopy(const char *path) {
+		size_t size=strlen(path)+1;
+		return memcpy(allocC(size),path,size);
+		}
+
+Obj PList_getPath(Obj root,const char *path) {
+	if (!pathCheck(root,path)) return(0);
+	if (cs_exact("/",path)) return(root);
+	cleanC Char copy=pathCopy(path); char *last;
+	Obj item=0,where=pathHolder(root,copy,&last,path);
+	if (!where || !pathStep(where,last,&item,path)) return(0);
+	if (!item) OErrorSet(0);
+	return(item);
+	}
+
+	static bool pathTake(Obj root,const char *path,Obj obj) {
+		if (!pathCheck(root,path)) return(0);
+		if (cs_exact("/",path)) return pathError("the top can't be replaced");
+		cleanC Char copy=pathCopy(path); char *last;
+		Obj where=pathHolder(root,copy,&last,path);
+		if (!where) return(0);
+		if (isa_(where,Dictionary)) Dict_set(where,last,obj);
+		ei (isa_(where,Array)) {
+			int count=Array_count(where);
+			int index=(cs_exact("+",last) ? count : pathIndex(last,count+1));
+			if (index<0) return pathError("bad index '%.40s' for an array of %d",last,count);
+			if (index==count) Array_add(where,obj);
+			else Array_replaceAt(where,index,obj);
+			}
+		ei (isa_(where,Keyword)) {
+			if (!cs_exact("0",last)) return pathError("bad index '%.40s' for a Keyword, use 0",last);
+			Keyword_set_item(where,obj);
+			}
+		else return pathError("no container to put '%.40s' in",last);
+		return(1);
+		}
+
+bool PList_takePath(Obj root,const char *path,Obj $CONSUMED obj) {
+	bool ok=pathTake(root,path,obj);
+	freeO(obj);
+	return(ok);
+	}
+
+bool PList_removePath(Obj root,const char *path) {
+	if (!pathCheck(root,path)) return(0);
+	if (cs_exact("/",path)) return pathError("the top can't be removed");
+	cleanC Char copy=pathCopy(path); char *last;
+	Obj where=pathHolder(root,copy,&last,path);
+	if (!where) return(0);
+	if (isa_(where,Dictionary)) {
+		if (Dictionary_removeKey(where,last)) return(1);
+		OErrorSet(0);
+		return(0);
+		}
+	if (isa_(where,Array)) {
+		int count=Array_count(where),index=pathIndex(last,count);
+		if (index<0) return pathError("bad index '%.40s' for an array of %d",last,count);
+		return Array_removeAt(where,index);
+		}
+	if (isa_(where,Keyword)) return pathError("a Keyword's item can't be removed, remove the Keyword");
+	return pathError("no container to remove '%.40s' from",last);
+	}
+
 void defer_call_cleanup(void *vp) {
 	if (vp) {
 		Pointer self=(Pointer)vp;
@@ -3540,7 +3725,11 @@ void defer_NOP(void *vp) { (void)vp; }
 Array file_Folder(char *path) {
 	DIR *dir1=opendir(path); if (!dir1) return(0);
 	Array array=newO(Array);
-	Array_set_name(array,path);
+	if (*path!='!') Array_set_name(array,path);
+	  else {
+		cleanO Char path2=Char_Fmax("\\%s",path);
+		Array_set_name(array,path2);
+		}
 	struct dirent *dirfile;
 	while(0!=(dirfile=readdir(dir1))) {
 		char *file=dirfile->d_name;
@@ -3549,6 +3738,13 @@ Array file_Folder(char *path) {
 		}
 	closedir(dir1);
 	return array;
+	}
+
+char *file_folder_name(Array array) {
+	Char name=Array_get_name(array);
+	if (!name) return(0);
+	if (cs_prefix("\\!",name)) return(name+1);
+	return(name);
 	}
 
 int file_getCs(FILE *f,char *s,int mx) {
@@ -4310,6 +4506,11 @@ Obj CSource_save(char *file,Obj cntr,char *name,uhuge flags) {
 
 uhuge CodaAny_Detect(int count,pointer block) {
 	if (!block || count<=0) return(PLIST_Json);
+	if (isUtf16(count,block)) {
+		cleanO Char text=utf16_ToText(count,block);
+		if (!text) { OErrorSet(0); return(PLIST_NextStep); }
+		return CodaAny_Detect(cs_length(text),text);
+		}
 	Self self=alocS(sizeat(Self));
 		_ a=block;
 		_ end=_ a+count;
@@ -4363,6 +4564,8 @@ Obj CodaAny_FromBlock(int count,pointer block,uhuge flags) {
 
 	if (!(PList_oneFormat(flags) && (formats&PLIST_NEWFMTS))) {
 		found=CodaAny_Detect(count,block);
+		if (isUtf16(count,block) && found!=PLIST_Apple && found!=PLIST_NextStep)
+			OAbort("UTF-16 text loads only as Apple XML or a NeXTSTEP plist.");
 		if (found==PLIST_Json && formats && !(formats&PLIST_Json)) {
 			if (formats&PLIST_Toml) found=PLIST_Toml;
 			if (formats&PLIST_Yaml) found=PLIST_Yaml;
@@ -4485,7 +4688,7 @@ static void realText(char *out,int size,double rval) {
 
 	static pointer nString(Self self,char *str) {
 		if (uc_faults(str)) OAbort("Non-UTF8 string(%.200s)",str);
-		if (isBareStr(str)) { nPuts(self,str); return(self); }
+		if (!hasFlag(NextStep_Strings) && isBareStr(str)) { nPuts(self,str); return(self); }
 
 		nPutc(self,'\"');
 		while(*str) {
@@ -4532,7 +4735,7 @@ static void realText(char *out,int size,double rval) {
 			}
 		ei (isa_(obj,Char)) return nString(self,obj);
 		ei (isa_(obj,Data)) nData(self,obj);
-		ei (isa_(obj,Bool)) nPuts(self,(*(Bool)obj ? "YES" : "NO"));
+		ei (isa_(obj,Bool)) return nString(self,(*(Bool)obj ? "YES" : "NO"));
 		ei (isa_(obj,Real)) {
 			if (!isfinite(*(Real)obj)) OAbort("Non finite Real Value?");
 			char buf[80]; realText(buf,sizeof(buf),*(Real)obj);
@@ -4586,6 +4789,24 @@ static void realText(char *out,int size,double rval) {
 		return(self);
 		}
 
+	static pointer nStrings(Self self,Obj obj) {
+		if (!isa_(obj,Dictionary)) OAbort("NextStep_Strings saves a Dictionary, not a %s.",kindO(obj));
+		int nel=Dictionary_count((Dictionary)obj);
+		cleanC Pointer vector=Dictionary_AllKeysC(obj);
+		if (hasFlag(PLIST_SortKeys)) pointer_sort2(vector,nel,strcmp);
+		for(int j=0;j<nel;++j) {
+			char *key=vector[j];
+			Obj item=Dictionary_keywordFromWord(key)->item;
+			if (isa_(item,Dictionary) || isa_(item,Array) || isa_JsonNull(item) || isa_(item,HugeUID))
+				OAbort("NextStep_Strings: the value of '%.40s' can not be a %s.",key,kindO(item));
+			if (!nString(self,key)) return(0);
+			nPuts(self," = ");
+			if (!nItem(self,item,0)) return(0);
+			nPuts(self,";\n");
+			}
+		return(self);
+		}
+
 Obj NextStep_toStream(Obj stream,Obj container,uhuge flags) {
 	if (!stream)    OAbort("Void stream?");
 	if (!container) OAbort("Void container?");
@@ -4602,9 +4823,12 @@ Obj NextStep_toStream(Obj stream,Obj container,uhuge flags) {
 		_ oprintf=oprintf;
 		_ stream=stream;
 
-	nPuts(self,"// !$*UTF8*$!\n");
-	if (!nItem(self,container,0)) return(0);
-	nPutc(self,'\n');
+	if (hasFlag(NextStep_Strings)) { if (!nStrings(self,container)) return(0); }
+	else {
+		nPuts(self,"// !$*UTF8*$!\n");
+		if (!nItem(self,container,0)) return(0);
+		nPutc(self,'\n');
+		}
 	nFlush(self);
 	if (_ failed) return FileMem_streamError(_ stream,_ flags);
 	return(container);
@@ -4639,16 +4863,21 @@ Obj NextStep_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cnt
 		return(obj);
 		}
 
+	static bool nLineEnd(Self self) {
+		char *cp=_ a+_ pos;
+		return(cp[0]=='\n' || (cp[0]=='\r' && cp[1]!='\n'));
+		}
+
 	static int nSkip(Self self) {
 		while(1) {
 			int cc=_ a[_ pos],c2=(cc ? _ a[_ pos+1] : 0);
-			if (cc=='\n') ++_ lno;
+			if (nLineEnd(self)) ++_ lno;
 			if (cc==32 || (cc>=9 && cc<=13)) { ++_ pos; continue; }
-			if (cc=='/' && c2=='/') { while(_ a[_ pos] && _ a[_ pos]!='\n') ++_ pos; continue; }
+			if (cc=='/' && c2=='/') { while(_ a[_ pos] && !nLineEnd(self)) ++_ pos; continue; }
 			if (cc=='/' && c2=='*') {
 				for(_ pos+=2;!(_ a[_ pos]=='*' && _ a[_ pos+1]=='/');++_ pos) {
 					if (!_ a[_ pos]) { nextAbort(self,Char_F("no end of the comment")); return(-1); }
-					if (_ a[_ pos]=='\n') ++_ lno;
+					if (nLineEnd(self)) ++_ lno;
 					}
 				_ pos+=2; continue;
 				}
@@ -4701,11 +4930,12 @@ Obj NextStep_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cnt
 				}
 			}
 		else {
-			int ix=cc_pos(cc,from); ++_ pos;
+			int ix=cc_pos(cc,from);
 			if (ix==EOF) {
-				if (cc=='\n') ++_ lno;
-				nPut(self,cc); return(self);
+				if (nLineEnd(self)) ++_ lno;
+				++_ pos; nPut(self,cc); return(self);
 				}
+			++_ pos;
 			code=into[ix];
 			}
 		if (!code) abortP("escaped NUL in a string: a C string cannot hold it.");
@@ -4727,7 +4957,7 @@ Obj NextStep_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cnt
 				int cc=_ a[_ pos]; if (!cc) abortP("no closing quote");
 				if (cc==quote) break;
 				if (cc=='\\') { if (!nEscaped(self)) return(0); continue; }
-				if (cc=='\n') ++_ lno;
+				if (nLineEnd(self)) ++_ lno;
 				nPut(self,cc); ++_ pos;
 				}
 			++_ pos;
@@ -4779,7 +5009,7 @@ Obj NextStep_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cnt
 		if (kind=='*' || kind=='[') {
 			if (hasFlag(PLIST_Strict)) abortP("Strict: <%c is a GNUstep extension",kind);
 			++_ pos;
-			while(_ a[_ pos] && _ a[_ pos]!='>') { if (_ a[_ pos]=='\n') ++_ lno; nPut(self,_ a[_ pos++]); }
+			while(_ a[_ pos] && _ a[_ pos]!='>') { if (nLineEnd(self)) ++_ lno; nPut(self,_ a[_ pos++]); }
 			if (!_ a[_ pos]) abortP("no closing >");
 			++_ pos; _ b[_ used]=0;
 			if (kind=='[') {
@@ -4803,7 +5033,7 @@ Obj NextStep_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cnt
 		int high=-1;
 		for(;_ a[_ pos]!='>';++_ pos) {
 			int cc=cc_toLow(_ a[_ pos]); if (!cc) abortP("no closing >");
-			if (high<0 && (cc==32 || (cc>=9 && cc<=13))) { if (cc=='\n') ++_ lno; continue; }
+			if (high<0 && (cc==32 || (cc>=9 && cc<=13))) { if (nLineEnd(self)) ++_ lno; continue; }
 			if (!(cc_is09(cc) || (cc>='a' && cc<='f'))) abortP("bad character in <data>");
 			int digit=(cc_is09(cc) ? cc-'0' : cc-'a'+10);
 			if (high<0) high=digit; else { nPut(self,high<<4|digit); high=-1; }
@@ -4904,15 +5134,16 @@ Obj NextStep_FromBlock(int count,pointer block,uhuge flags) {
 	if ((flags&~PLIST_KNOWN) || (PList_formats(flags) && !(flags&PLIST_NextStep)))
 		OAbort("bad flags 0x%llx for a NeXTSTEP plist.",flags);
 
-	char *text=block;
-	if (count>=3 && 0==cs_blockCmp(text,BOMx3,3)) { text+=3; count-=3; }
+	char *text=block; bool wide=isUtf16(count,block);
+	cleanO Char utf8=(wide ? utf16_ToText(count,block) : 0);
+	if (wide) { if (!utf8) return(0); text=utf8; count=cs_length(utf8); }
+	ei (count>=3 && 0==cs_blockCmp(text,BOMx3,3)) { text+=3; count-=3; }
 	while(count>0 && !text[count-1]) --count;
 
 	cleanC Char copy=allocC((size_t)count+1);
 	int nel=0;
 	for(int j=0;j<count;++j) {
 		int cc=(uchar)text[j];
-		if (cc=='\r') { if (j+1<count && text[j+1]=='\n') continue; cc='\n'; }
 		if (!cc) OAbort("NUL byte inside the NeXTSTEP text (offset %d).",j);
 		copy[nel++]=cc;
 		}
@@ -5649,6 +5880,34 @@ static bool yamlWord(char *str) {
 	return(0);
 	}
 
+	#define YAML_TAG_MAX 255
+
+	static char *yamlTags[]={"","str","int","float","bool","null","binary","timestamp","map","seq",0};
+
+static bool yamlTagOk(char *str) {
+	int len=strnlen(str,YAML_TAG_MAX+1),from=1;
+	if (len<2 || len>YAML_TAG_MAX || *str!='!') return(0);
+	bool angle=(str[1]=='<');
+	if (angle) {
+		if (cs_prefix("!<!",str) || cs_prefix("!<tag:yaml.org,2002:",str)) return(0);
+		from=2; if (str[--len]!='>') return(0);
+		}
+	ei (str[1]=='!') {
+		from=2;
+		for(int tag=1;yamlTags[tag];++tag) if (cs_exact(str+2,yamlTags[tag])) return(0);
+		}
+	for(int j=from;j<len;++j) {
+		int cc=(uchar)str[j];
+		if (cc=='%') {
+			for(int k=1;k<=2;++k) if (j+k>=len || !cc_inString(cc_toLow(str[j+k]),"0123456789abcdef"))
+				return(0);
+			}
+		ei (cc>=0x80 || !(cc_isAlpha(cc) || cc_is09(cc) || cc_inString(cc,"-_#;/?:@&=+$.~*'()") ||
+			(angle && cc_inString(cc,",[]!")))) return(0);
+		}
+	return(len>from);
+	}
+
 	#define BLEN 4096
 	typedef struct YAMLOUT_ {
 		int  iLevel,used;
@@ -5852,6 +6111,23 @@ static bool yamlWord(char *str) {
 			OAbort("more than %d nodes; shared containers expanding?",(int)YAML_MAX_NODES);
 		if (_ failed) return FileMem_streamError(_ stream,_ flags);
 
+		if (obj && isa_(obj,Keyword)) {
+			char *word=((Keyword)obj)->word; obj=((Keyword)obj)->item;
+			if (!yamlTagOk(word)) OAbort("Keyword '%.80s' is not a custom YAML tag, such as !name.",word);
+			if (obj && isa_(obj,Keyword))
+				OAbort("Keyword '%.80s' holds a Keyword, and a YAML value has only one tag.",word);
+			if (afterKey) yPutc(self,32);
+			yPuts(self,word); afterKey=1;
+			if (obj && isa_(obj,Data)) {
+				if (hasFlag(PLIST_Strict))
+					OAbort("Strict: Keyword '%.80s' holds a Data, and a YAML value has only one tag.",word);
+				cleanO Char aa=obj_(ToString,obj); if (!aa) return(0);
+				yPuts(self," {CF$Data: \""); yPuts(self,aa); yPuts(self,"\"}\n");
+				--_ iLevel;
+				return(self);
+				}
+			}
+
 		bool isdict=isa_(obj,Dictionary),isarray=isa_(obj,Array);
 		if (isarray && Array_isaSet(obj) && hasFlag(PLIST_Strict))
 			OAbort("Strict: <Set> not allowed in YAML as a sequence.");
@@ -5887,8 +6163,16 @@ Obj Yaml_toStream(Obj stream,Obj container,uhuge flags) {
 		_ oprintf=oprintf;
 		_ stream=stream;
 
-	yPuts(self,"---\n");
-	if (!yItem(self,container,0,0)) return(0);
+	bool all=hasFlag2(YAML_AllDocs);
+	if (all && !isa_(container,Array))
+		OAbort("YAML_AllDocs saves an Array of documents, not a %s.",kindO(container));
+	if (all && Array_isaSet(container) && hasFlag(PLIST_Strict))
+		OAbort("Strict: <Set> not allowed in YAML as a sequence.");
+	int nel=(all ? Array_get_count(container) : 1);
+	for(int j=0;j<nel;++j) {
+		yPuts(self,"---\n");
+		if (!yItem(self,(all ? Array_sub(container,j) : container),0,0)) return(0);
+		}
 	yFlush(self);
 	if (_ failed) return FileMem_streamError(_ stream,_ flags);
 	return(container);
@@ -5899,21 +6183,24 @@ Obj Yaml_toStream(Obj stream,Obj container,uhuge flags) {
 Obj Yaml_save(char *file,Obj cntr,uhuge flags) { return CodaP_saver(file,cntr,flags,Yaml_toStream); }
 
 enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, Tag_Date, Tag_Map, Tag_Seq };
-	static char *yamlTags[]={"","str","int","float","bool","null","binary","timestamp","map","seq",0};
 
 	enum { Node_Compact=1, Node_SeqOk=2, Node_Key=4 };
 
-	typedef struct YAMLPROP_ { int tag; char anchor[128]; } YamlProp;
+	typedef struct YAMLPROP_ { int tag; Char word; char anchor[128]; } YamlProp;
+	static void YamlProp_clean(YamlProp *prop) { freeO(prop->word); prop->word=0; }
+	#define cleanProp __attribute__((cleanup(YamlProp_clean))) YamlProp
 
 	typedef struct YAMLIN_ {
 		char *a;
 		char *b;
 		size_t used,room;
 		int  pos,bol,lno,iLevel;
+		int  margin;
 		bool tabbed;
 		huge nodes,text;
 		uhuge flags;
 		Dictionary anchors;
+		Dictionary tags;
 		} *YAMLIN;
 	#undef  Self
 	#define Self YAMLIN
@@ -5962,6 +6249,28 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 			}
 		}
 
+	static bool yRestOk(Self self) {
+		int start=_ pos; yBlanks(self);
+		if (_ a[_ pos]=='#' && _ pos>start) while(!isEnd(_ a[_ pos])) ++_ pos;
+		return(isEnd(_ a[_ pos]));
+		}
+
+	static int ySpaces(Self self) {
+		int spaces=0; while(_ a[_ bol+spaces]==32) ++spaces;
+		return(spaces);
+		}
+
+	static pointer yInside(Self self,bool closing) {
+		if (ySpaces(self)>_ margin || (closing && !hasFlag(PLIST_Strict))) return(self);
+		abortP("a line inside [ ], { } or quotes needs more than %d spaces before it",_ margin);
+		}
+
+	static pointer yFlowSkip(Self self) {
+		int line=_ lno; ySkip(self);
+		int cc=_ a[_ pos];
+		return(_ lno==line || yEnd(self) ? self : yInside(self,cc==']' || cc=='}'));
+		}
+
 	static void yPut(Self self,int cc)  { if (_ used+1<_ room) _ b[_ used++]=cc; }
 	static void yPutn(Self self,int cc,int count) { while(count-->0) yPut(self,cc); }
 
@@ -5996,13 +6305,18 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 				for(indent=0;_ a[_ pos+indent]==32;++indent) ;
 				}
 			int cc=_ a[_ pos],c2=(cc ? _ a[_ pos+1] : 0);
-			if (yEnd(self) || (!flow && indent<=parent) || cc=='#' || (flow && isFlow(cc)) ||
+			if (yEnd(self) || indent<=(flow ? _ margin : parent) || cc=='#' || (flow && isFlow(cc)) ||
 				(cc==':' && (isGap(c2) || (flow && isFlow(c2))))) { *self=save; return; }
 			if (breaks==1) yPut(self,32); else yPutn(self,'\n',breaks-1);
 			}
 		}
 
-	static pointer yFold(Self self,size_t keep) {
+	static pointer yQuotedLine(Self self,int quote) {
+		int cc=_ a[_ pos];
+		return(!cc || cc=='\n' ? self : yInside(self,cc==quote && (quote=='\"' || _ a[_ pos+1]!=quote)));
+		}
+
+	static pointer yFold(Self self,size_t keep,int quote) {
 		int breaks=0;
 		while(_ used>keep && isBlank(_ b[_ used-1])) --_ used;
 		while(_ a[_ pos]=='\n') {
@@ -6011,7 +6325,7 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 			yBlanks(self);
 			}
 		if (breaks==1) yPut(self,32); else yPutn(self,'\n',breaks-1);
-		return(self);
+		return yQuotedLine(self,quote);
 		}
 
 	static int yHex(Self self,int digits) {
@@ -6032,7 +6346,7 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		if (cc=='\n') {
 			yLine(self); yBlanks(self);
 			while(_ a[_ pos]=='\n') { yLine(self); yBlanks(self); yPut(self,'\n'); }
-			return(self);
+			return yQuotedLine(self,'\"');
 			}
 		++_ pos;
 		int code,digits=(cc=='x' ? 2 : cc=='u' ? 4 : cc=='U' ? 8 : 0);
@@ -6069,7 +6383,7 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 				if (quote!='\'' || _ a[_ pos]!='\'') return(self);
 				yPut(self,cc); ++_ pos;
 				}
-			ei (cc=='\n') { if (!yFold(self,keep)) return(0); keep=_ used; }
+			ei (cc=='\n') { if (!yFold(self,keep,quote)) return(0); keep=_ used; }
 			ei (cc=='\\' && quote=='\"') { if (!yEscaped(self)) return(0); keep=_ used; }
 			else { yPut(self,cc); ++_ pos; }
 			}
@@ -6086,9 +6400,7 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 			else break;
 			++_ pos;
 			}
-		int start=_ pos; yBlanks(self);
-		if (_ a[_ pos]=='#' && _ pos>start) while(!isEnd(_ a[_ pos])) ++_ pos;
-		if (!isEnd(_ a[_ pos])) abortP("text after the block scalar indicator");
+		if (!yRestOk(self)) abortP("text after the block scalar indicator");
 		if (_ a[_ pos]) yLine(self);
 
 		if (!indent) {
@@ -6111,7 +6423,10 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 			int cc=_ a[_ pos+spaces];
 			if (cc=='\n') { _ pos+=spaces; yLine(self); ++breaks; continue; }
 			if (!cc) { _ pos+=spaces; if (spaces && !any) ++breaks; break; }
-			if (spaces<indent) break;
+			if (spaces<indent) {
+				if (cc=='\t') abortP("a tab cannot be used to indent");
+				break;
+				}
 			_ pos+=spaces;
 			bool flat=!isBlank(cc);
 			if (!any)  yPutn(self,'\n',breaks);
@@ -6234,6 +6549,47 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		return(self);
 		}
 
+	static pointer yHandle(Self self,char *name,bool *angle) {
+		char handle[YAML_TAG_MAX+1]; cs_copy(handle,name);
+		char *end=strchr(handle+1,'!'); if (end) end[1]=0; else handle[1]=0;
+		char *rest=name+cs_length(handle),*prefix=Dict_sub(_ tags,handle);
+		if (!prefix) {
+			if (end && end>handle+1) abortP("tag %s needs a %%TAG line for %s",name,handle);
+			return(self);
+			}
+		if (!*rest) abortP("nothing after %s in a tag",handle);
+		char full[2*YAML_TAG_MAX+8];
+		*angle=(*prefix!='!');
+		int len=snprintf(full,sizeof(full),(*angle ? "!<%s%s>" : "%s%s"),prefix,rest);
+		if (len>YAML_TAG_MAX) abortP("tag is longer than %d bytes",YAML_TAG_MAX);
+		if (!*angle && strchr(full+1,'!')) abortP("tag %s is not supported",full);
+		cs_copy(name,full);
+		return(self);
+		}
+
+	static pointer yTagLine(Self self) {
+		char text[2][YAML_TAG_MAX+1];
+		_ pos+=4;
+		for(int j=0;j<2;++j) {
+			int len=0; yBlanks(self);
+			while(!isGap(_ a[_ pos])) {
+				if (len>=YAML_TAG_MAX) abortP("%%TAG line is too long");
+				text[j][len++]=_ a[_ pos++];
+				}
+			text[j][len]=0;
+			}
+		char *handle=text[0],*prefix=text[1]; int len=cs_length(handle);
+		bool ok=(*handle=='!' && handle[len-1]=='!' && *prefix && !cc_inString(*prefix,",[]"));
+		for(int j=1;j<len-1;++j) if (!(cc_isAlpha(handle[j]) || cc_is09(handle[j]) || handle[j]=='-')) ok=0;
+		for(char *cp=prefix;*cp;++cp)
+			if (!(cc_isAlpha(*cp) || cc_is09(*cp) || cc_inString(*cp,"%-_#;/?:@&=+$.~*'(),[]!"))) ok=0;
+		if (!ok || !yRestOk(self)) abortP("bad %%TAG line");
+		if (Dict_sub(_ tags,handle)) abortP("two %%TAG lines for %s",handle);
+		cleanO Char value=Char_Value(prefix);
+		Dict_set(_ tags,handle,value);
+		return(self);
+		}
+
 	static pointer yProp(Self self,YamlProp *prop) {
 		if (_ a[_ pos]=='&') {
 			if (prop->anchor[0]) abortP("two anchors on one value");
@@ -6241,23 +6597,29 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 			Dictionary_removeKey(_ anchors,prop->anchor);
 			return(self);
 			}
-		if (prop->tag) abortP("two tags on one value");
-		char name[64]; int j=0;
+		if (prop->tag || prop->word) abortP("two tags on one value");
+		char name[YAML_TAG_MAX+1]; int j=0;
 		bool angle=(_ a[_ pos+1]=='<');
 		while(!isGap(_ a[_ pos]) && (angle || !isFlow(_ a[_ pos]))) {
-			if (j>=(int)sizeof(name)-1) abortP("tag is longer than %d bytes",(int)sizeof(name)-1);
-			name[j++]=_ a[_ pos++];
+			if (j>=YAML_TAG_MAX) abortP("tag is longer than %d bytes",YAML_TAG_MAX);
+ 			name[j++]=_ a[_ pos++];
+			if (angle && name[j-1]=='>') break;
 			}
 		name[j]=0;
 		if (cs_exact(name,"!")) { prop->tag=Tag_Str; return(self); }
+		if (!angle) { if (!yHandle(self,name,&angle)) return(0); j=cs_length(name); }
 		static char longtag[]="!<tag:yaml.org,2002:";
-		char *str=name;
-		if (cs_prefix(longtag,name) && name[j-1]=='>') { name[j-1]=0; str+=sizeof(longtag)-1; }
-		ei (cs_prefix("!!",name)) str+=2;
-		else abortP("tag %s is not supported",name);
-		for(int tag=1;yamlTags[tag];++tag)
-			if (cs_exact(str,yamlTags[tag])) { prop->tag=tag; return(self); }
-		abortP("tag %s is not supported",name);
+		char brief[YAML_TAG_MAX+1]; cs_copy(brief,name);
+		if (angle && name[j-1]=='>') {
+			name[j-1]=0;
+			if (cs_prefix(longtag,name)) snprintf(brief,sizeof(brief),"!!%s",name+sizeof(longtag)-1);
+			ei (cs_prefix("!<!",name))   cs_copy(brief,name+2);
+			}
+		if (cs_prefix("!!",brief)) for(int tag=1;yamlTags[tag];++tag)
+			if (cs_exact(brief+2,yamlTags[tag])) { prop->tag=tag; return(self); }
+		if (!yamlTagOk(brief)) abortP("tag %s is not supported",brief);
+		prop->word=Char_Value(brief);
+		return(self);
 		}
 
 	static Obj yAlias(Self self) {
@@ -6267,13 +6629,14 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		return keepO(obj);
 		}
 
-	static pointer yFinish(Self self,YamlProp *prop,Obj obj) {
+	static Obj yFinish(Self self,YamlProp *prop,Obj obj) {
 		if (prop->tag==Tag_Map || prop->tag==Tag_Seq || isa_(obj,Dictionary) || isa_(obj,Array)) {
 			int want=(isa_(obj,Array) ? Tag_Seq : isa_(obj,Char) || isa_JsonNull(obj) ? Tag_Str : Tag_Map);
 			if (prop->tag && prop->tag!=want) abortP("value does not fit its tag !!%s",yamlTags[prop->tag]);
 			}
-		if (prop->anchor[0]) Dict_set(_ anchors,prop->anchor,obj);
-		return(self);
+		Obj made=(prop->word ? (Obj)Keyword_Value(prop->word,obj) : keepO(obj));
+		if (prop->anchor[0]) Dict_set(_ anchors,prop->anchor,made);
+		return(made);
 		}
 
 	static pointer yCount(Self self) {
@@ -6287,13 +6650,19 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		}
 
 	static Obj yKey(Self self,bool flow,bool *merge) {
-		YamlProp prop={0};
-		while(_ a[_ pos]=='!' || _ a[_ pos]=='&') { if (!yProp(self,&prop)) return(0); yBlanks(self); }
+		cleanProp prop={0};
+		while(_ a[_ pos]=='!' || _ a[_ pos]=='&') {
+			if (!yProp(self,&prop)) return(0);
+			if (!isGap(_ a[_ pos]) && !(flow && isFlow(_ a[_ pos])))
+				abortP("expected a space after a tag or an anchor");
+			yBlanks(self);
+			}
 		int cc=_ a[_ pos]; *merge=0;
+		if (prop.word) abortP("a key cannot have the tag %s",prop.word);
 		if (cc=='*') {
 			cleanO Obj obj=yAlias(self); if (!obj) return(0);
 			if (!isa_(obj,Char)) abortP("a key must be a string");
-			if (prop.tag || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
+			if (prop.tag || prop.word || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
 			return keepO(obj);
 			}
 		if (cc=='[' || cc=='{') abortP("a key must be a string");
@@ -6303,8 +6672,7 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		else abortP("expected a key");
 		cleanO Obj key=yScalar(self,prop.tag,plain,1); if (!key) return(0);
 		*merge=(plain && !prop.tag && cs_exact(key,"<<") && !hasFlag(PLIST_Strict));
-		if (!yFinish(self,&prop,key)) return(0);
-		return keepO(key);
+		return yFinish(self,&prop,key);
 		}
 
 	static pointer yAdd(Self self,Dictionary dict,Array merges,Obj key,Obj obj,bool merge) {
@@ -6352,7 +6720,8 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		cleanO Dictionary dict=newO(Dictionary);
 		cleanO Array merges=newO(Array);
 		bool merge; cleanO Obj key=yKey(self,1,&merge); if (!key) return(0);
-		ySkip(self); if (_ a[_ pos]!=':') abortP("expected ':' after the key");
+		if (!yFlowSkip(self)) return(0);
+		if (_ a[_ pos]!=':') abortP("expected ':' after the key");
 		++_ pos;
 		cleanO Obj obj=yFlowNode(self); if (!obj) return(0);
 		if (!yAdd(self,dict,merges,key,obj,merge)) return(0);
@@ -6363,17 +6732,19 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		cleanO Array array=newO(Array);
 		++_ pos;
 		while(1) {
-			ySkip(self); if (yEnd(self)) abortP("no closing ]");
+			if (!yFlowSkip(self)) return(0);
+			if (yEnd(self)) abortP("no closing ]");
 			if (_ a[_ pos]==']') { ++_ pos; return keepO(array); }
 			if (_ a[_ pos]==',') abortP("unexpected comma");
 			struct YAMLIN_ save=(*self);
 			Obj obj=yFlowNode(self); if (!obj) return(0);
-			ySkip(self);
+			if (!yFlowSkip(self)) { freeO(obj); return(0); }
 			if (_ a[_ pos]==':') {
 				freeO(obj);
+				if (_ lno!=save.lno) abortP("a key inside [ ] and its ':' must be on one line");
 				_ pos=save.pos; _ bol=save.bol; _ lno=save.lno;
 				obj=yFlowPair(self); if (!obj) return(0);
-				ySkip(self);
+				if (!yFlowSkip(self)) { freeO(obj); return(0); }
 				}
 			if (isa_JsonNull(obj)) { Array_add(array,0); freeO(obj); }
 			  else Array_take(array,obj);
@@ -6387,15 +6758,16 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		cleanO Array merges=newO(Array);
 		++_ pos;
 		while(1) {
-			ySkip(self); if (yEnd(self)) abortP("no closing }");
+			if (!yFlowSkip(self)) return(0);
+			if (yEnd(self)) abortP("no closing }");
 			if (_ a[_ pos]=='}') { ++_ pos; return yMapDone(self,dict,merges); }
-			if (_ a[_ pos]=='?' && isGap(_ a[_ pos+1])) { ++_ pos; ySkip(self); }
+			if (_ a[_ pos]=='?' && isGap(_ a[_ pos+1])) { ++_ pos; if (!yFlowSkip(self)) return(0); }
 			bool merge; cleanO Obj key=yKey(self,1,&merge); if (!key) return(0);
-			ySkip(self);
+			if (!yFlowSkip(self)) return(0);
 			bool colon=(_ a[_ pos]==':'); if (colon) ++_ pos;
 			cleanO Obj obj=(colon ? yFlowNode(self) : JsonNull_Value()); if (!obj) return(0);
 			if (!yAdd(self,dict,merges,key,obj,merge)) return(0);
-			ySkip(self);
+			if (!yFlowSkip(self)) return(0);
 			if (_ a[_ pos]==',') ++_ pos;
 			ei (_ a[_ pos]!='}') abortP("expected ',' or '}'");
 			}
@@ -6408,15 +6780,16 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 
 	static Obj yFlowNode(Self self) {
 		if (!yDeeper(self)) return(0);
-		YamlProp prop={0}; int cc;
+		cleanProp prop={0}; int cc;
 		while(1) {
-			ySkip(self); if (yEnd(self)) abortP("no closing ] or }");
+			if (!yFlowSkip(self)) return(0);
+			if (yEnd(self)) abortP("no closing ] or }");
 			cc=_ a[_ pos]; if (cc!='!' && cc!='&') break;
 			if (!yProp(self,&prop)) return(0);
 			}
 		Obj made=0;
 		if (cc=='*') {
-			if (prop.tag || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
+			if (prop.tag || prop.word || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
 			made=yAlias(self);
 			}
 		ei (cc=='[') made=yFlowArray(self);
@@ -6428,9 +6801,8 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		else abortP("unexpected character '%c'",cc);
 
 		cleanO Obj obj=made; if (!obj) return(0);
-		if (!yFinish(self,&prop,obj)) return(0);
-		--_ iLevel;
-		return keepO(obj);
+ 		--_ iLevel;
+		return yFinish(self,&prop,obj);
 		}
 
 	static bool yIsKey(Self self) {
@@ -6518,8 +6890,8 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 
 	static Obj yNode(Self self,int parent,int how) {
 		if (!yDeeper(self)) return(0);
-		YamlProp prop={0};
-		int cc,c2,start=_ lno; bool fresh=(how&Node_Compact),key=(how&Node_Key),empty=0;
+		cleanProp prop={0};
+		int cc,c2,start=_ lno,from=_ pos; bool fresh=(how&Node_Compact),key=(how&Node_Key),empty=0;
 		while(1) {
 			ySkip(self); cc=_ a[_ pos]; c2=(cc ? _ a[_ pos+1] : 0);
 			bool dash=(cc=='-' && isGap(c2));
@@ -6531,16 +6903,17 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 			if (yEnd(self)) empty=1;
 			if (empty) break;
 			if (_ tabbed && cc!='[' && cc!='{') {
-				int spaces=0; while(_ a[_ bol+spaces]==32) ++spaces;
-				if (spaces<=parent || dash || yIsKey(self)) abortP("a tab cannot be used to indent");
+				if (ySpaces(self)<=parent || dash || yIsKey(self)) abortP("a tab cannot be used to indent");
 				}
+			if (fresh && _ lno==start && memchr(_ a+from,'\t',_ pos-from) &&
+				(dash || (cc=='?' && isGap(c2)) || yIsKey(self))) abortP("a tab cannot be used to indent");
 			if (cc!='!' && cc!='&') break;
 			if (fresh && yIsKey(self)) break;
 			if (!yProp(self,&prop)) return(0);
 			if (!isGap(_ a[_ pos])) abortP("expected a space after a tag or an anchor");
 			fresh=0; start=_ lno;
 			}
-		Obj made=0;
+		Obj made=0; _ margin=parent;
 		if (empty) {
 			if (key) abortP("expected a key");
 			_ used=0; made=yScalar(self,prop.tag,1,0);
@@ -6551,7 +6924,7 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 			}
 		ei (fresh && ((cc=='?' && isGap(c2)) || yIsKey(self))) made=yBlockDict(self);
 		ei (cc=='*') {
-			if (prop.tag || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
+			if (prop.tag || prop.word || prop.anchor[0]) abortP("an alias cannot have a tag or an anchor");
 			made=yAlias(self);
 			}
 		ei (cc=='[') made=yFlowArray(self);
@@ -6562,20 +6935,37 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		else abortP("unexpected character '%c'",cc);
 
 		cleanO Obj obj=made; if (!obj) return(0);
+		if (key && prop.word) abortP("a key cannot have the tag %s",prop.word);
 		if (key && !isa_(obj,Char)) abortP("a key must be a string");
-		if (!yFinish(self,&prop,obj)) return(0);
-		--_ iLevel;
-		return keepO(obj);
+ 		--_ iLevel;
+		return yFinish(self,&prop,obj);
+		}
+
+	static pointer yVersion(Self self) {
+		_ pos+=5; yBlanks(self);
+		if (!cs_prefix("1.",_ a+_ pos)) abortP("only YAML 1.x is supported");
+		_ pos+=2; int digits=0;
+		while(cc_is09(_ a[_ pos])) { ++_ pos; ++digits; }
+		if (!digits || !yRestOk(self)) abortP("bad %%YAML line");
+		return(self);
+		}
+
+	static pointer yEndLine(Self self) {
+		_ pos+=3; if (!yRestOk(self)) abortP("text after the ... that ends a document");
+		return(self);
 		}
 
 	static Obj yDocument(Self self) {
-		bool directive=0; int how=Node_Compact;
+		bool directive=0,version=0; int how=Node_Compact;
+		cleanO Dictionary anchors=newO(Dictionary); _ anchors=anchors;
+		cleanO Dictionary tags=newO(Dictionary); _ tags=tags;
 		ySkip(self);
 		while(_ a[_ pos]=='%' && _ pos==_ bol) {
-			if (cs_prefix("%TAG",_ a+_ pos)) abortP("%%TAG is not supported");
-			if (cs_prefix("%YAML",_ a+_ pos) && isBlank(_ a[_ pos+5])) {
-				_ pos+=5; yBlanks(self);
-				if (!cs_prefix("1.",_ a+_ pos)) abortP("only YAML 1.x is supported");
+			if (cs_prefix("%TAG",_ a+_ pos) && isGap(_ a[_ pos+4]) && !yTagLine(self)) return(0);
+			if (cs_prefix("%YAML",_ a+_ pos) && isGap(_ a[_ pos+5])) {
+				if (version) abortP("two %%YAML lines");
+				if (!yVersion(self)) return(0);
+				version=1;
 				}
 			while(!isEnd(_ a[_ pos])) ++_ pos;
 			directive=1; ySkip(self);
@@ -6587,11 +6977,30 @@ enum { Tag_None=0, Tag_Str, Tag_Int, Tag_Float, Tag_Bool, Tag_Null, Tag_Binary, 
 		cleanO Obj obj=yNode(self,-1,how); if (!obj) return(0);
 		ySkip(self);
 		if (!yEnd(self)) abortP("unexpected text '%.20s' (indentation, or ': ' inside a value?)",_ a+_ pos);
-		if (hasFlag(PLIST_NoTrailing)) {
-			while(_ a[_ pos] && yEnd(self) && yMark(self,_ pos,"...")) { _ pos+=3; ySkip(self); }
+		if (_ a[_ pos]=='.' && !yEndLine(self)) return(0);
+		if (hasFlag(PLIST_NoTrailing) && !hasFlag(YAML_AllDocs)) {
+			ySkip(self);
+			while(_ a[_ pos] && yEnd(self) && yMark(self,_ pos,"...")) {
+				if (!yEndLine(self)) return(0);
+				ySkip(self);
+				}
 			if (_ a[_ pos]) abortP("another document, or text after the first one");
 			}
 		return keepO(obj);
+		}
+
+	static Obj yAllDocs(Self self) {
+		cleanO Array docs=newO(Array);
+		while(1) {
+			ySkip(self); if (!_ a[_ pos]) return keepO(docs);
+			if (_ pos==_ bol && yMark(self,_ pos,"...")) {
+				if (!yEndLine(self)) return(0);
+				continue;
+				}
+			Obj obj=yDocument(self); if (!obj) return(0);
+			if (isa_JsonNull(obj)) { Array_add(docs,0); freeO(obj); }
+			  else Array_take(docs,obj);
+			}
 		}
 
 Obj Yaml_FromBlock(int count,pointer block,uhuge flags) {
@@ -6619,9 +7028,8 @@ Obj Yaml_FromBlock(int count,pointer block,uhuge flags) {
 		_ a=copy;
 		_ room=2*(size_t)nel+16;
 	cleanC Char scalar=allocC(_ room); _ b=scalar;
-	cleanO Dictionary anchors=newO(Dictionary); _ anchors=anchors;
 
-	cleanO Obj obj=yDocument(self); if (!obj) return(0);
+	cleanO Obj obj=(hasFlag2(YAML_AllDocs) ? yAllDocs(self) : yDocument(self)); if (!obj) return(0);
 	PList_set_lastLoadType(PLIST_Yaml);
 	return keepO(obj);
 	}
@@ -6638,6 +7046,9 @@ Obj Yaml_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,Yaml_From
 		uhuge flags;
 		Dictionary top;
 		Dictionary section;
+		char *key;
+		char *value,*end;
+		int  indent,blanks;
 		} *INIIN;
 	#undef  Self
 	#define Self INIIN
@@ -6710,6 +7121,20 @@ Obj Yaml_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,Yaml_From
 		return(self);
 		}
 
+	static void iniFlush(Self self) {
+		if (_ key) Dict_take(_ section,_ key,iniValue(self,_ value));
+		_ key=0;
+		}
+
+	static pointer iniMore(Self self,char *str) {
+		int len=cs_length(str);
+		if ((huge)(_ end-_ value)+_ blanks+1+len+8>Memory_alocO_max())
+			abortP("the value of '%.40s' is too large, the limit is %lld.",_ key,Memory_alocO_max()-8);
+		for(++_ blanks;_ blanks;--_ blanks) *_ end++='\n';
+		memmove(_ end,str,len+1); _ end+=len;
+		return(self);
+		}
+
 	static pointer iniHeader(Self self,char *str) {
 		char *end=strchr(str,']'); if (!end) abortP("no ']' after the section name");
 		char *rest=iTrim(end+1);
@@ -6735,8 +7160,12 @@ Obj Yaml_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,Yaml_From
 			}
 		if (uc_faults(str)) abortP("Non-UTF8 text");
 
-		str=iTrim(str);
-		if (!*str || isIniNote(*str)) return(self);
+		char *line=str; while(isBlank4(*str)) ++str;
+		int indent=str-line; str=iTrim(str);
+		if (!*str) { ++_ blanks; return(self); }
+		if (isIniNote(*str)) return(self);
+		if (_ key && indent>_ indent) return iniMore(self,str);
+		iniFlush(self); _ blanks=0;
 		if (*str=='[') return iniHeader(self,str);
 
 		char *value=strchr(str,'='); if (!value) abortP("no '=' after '%.40s'",str);
@@ -6744,7 +7173,8 @@ Obj Yaml_Load(char *file,uhuge flags) { return CodaP_Loader(file,flags,Yaml_From
 		char *key=iTrim(str); if (!*key) abortP("no key before the '='");
 		if (hasFlag(PLIST_Strict) && Dict_sub(_ section,key)) abortP("Strict: '%.40s' is already defined",key);
 		if (!iniCount(self)) return(0);
-		Dict_take(_ section,key,iniValue(self,iTrim(value)));
+		_ key=key; _ indent=indent;
+		_ value=iTrim(value); _ end=_ value+cs_length(_ value);
 		return(self);
 		}
 
@@ -6775,6 +7205,7 @@ Obj INI_FromBlock(int count,pointer block,uhuge flags) {
 		if (!iniLine(self,str,end-str)) return(0);
 		str=next;
 		}
+	iniFlush(self);
 	PList_set_lastLoadType(PLIST_INI);
 	return keepO(top);
 	}
