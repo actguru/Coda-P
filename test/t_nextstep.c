@@ -42,6 +42,7 @@ static const Row rows[] = {
 	/* GNUstep's typed values */
 	{"(<*I5>, <*R2.5>, <*BY>, <*BN>, <*D2002-03-22 11:30:00 +0100>, <*D2000-12-31 23:30:00 -0100>, <[AQID]>, <*I\"7\">)", 0,
 		"[5,2.5,true,false,{\"CF$Date\":\"2002-03-22T10:30:00Z\"},{\"CF$Date\":\"2001-01-01T00:30:00Z\"},{\"CF$Data\":\"AQID\"},7]"},
+	{"(<*I-0x10>, <*I0x10>)", 0, "[-16,16]"},
 	{"<*I5>", PLIST_Strict, "ERR"}, {"<*Ix>", 0, "ERR"}, {"<*X5>", 0, "ERR"}, {"<*>", 0, "ERR"}, {"<*Rnan>", 0, "ERR"}, {"<*D2002-13-22 11:30:00 +0100>", 0, "ERR"}, {"<*D2002>", 0, "ERR"}, {"<[AQID>", 0, "ERR"}, {"<[>", 0, "ERR"},
 	/* the CF$ dictionaries of the other formats */
 	{"({ CF$UID = 5; }, { CF$Null = YES; }, { CF$Data = AQID; })", 0, "[{\"CF$UID\":5},null,{\"CF$Data\":\"AQID\"}]"}, {"({ CF$UID = 9223372036854775807; }, { CF$UID = 92233720368547758080; }, { CF$UID = x; }, { CF$Null = NO; })", 0, "[{\"CF$UID\":9223372036854775807},{\"CF$UID\":\"92233720368547758080\"},{\"CF$UID\":\"x\"},{\"CF$Null\":\"NO\"}]"}, {"{ CF$UID = 5; }", PLIST_Strict, "{\"CF$UID\":\"5\"}"},
@@ -95,6 +96,24 @@ TEST(text_is_kept) {
 	Obj v = o ? Dict_sub(o, "VERSION") : NULL; CHECK(v && isa_(v, Char)); CHECK_STR(v ? (char *)v : "", "1.10");
 	}
 
+/* NextStep_Strings: a .strings file, which loads without the flag and as any format */
+TEST(saves_strings_files) {
+	cleanO Obj o = L("{\"OK\":\"OK\",\"b c\":\"x\\n\\\"y\\\"\\\\ \\u00e9\",\"\":\"\",\"n\":5,\"r\":2.5,\"t\":true,\"d\":{\"CF$Data\":\"AQIDBAU=\"},\"w\":{\"CF$Date\":\"2001-01-01T00:00:00Z\"}}", 0); CHECK(o); if (!o) return;
+	static const char *want = "\"OK\" = \"OK\";\n\"b c\" = \"x\\n\\\"y\\\"\\\\ \xC3\xA9\";\n\"\" = \"\";\n\"n\" = \"5\";\n\"r\" = \"2.5\";\n\"t\" = \"YES\";\n\"d\" = <01020304 05>;\n\"w\" = \"2001-01-01T00:00:00Z\";\n";
+	CHECK_STR(YT(o, NextStep_Strings), want); CHECK_STR(YT(o, NextStep_Strings | PLIST_NextStep | PLIST_Stricter), want);
+	const char *json = "{\"OK\":\"OK\",\"b c\":\"x\\n\\\"y\\\"\\\\ \xC3\xA9\",\"\":\"\",\"n\":\"5\",\"r\":\"2.5\",\"t\":\"YES\",\"d\":{\"CF$Data\":\"AQIDBAU=\"},\"w\":\"2001-01-01T00:00:00Z\"}";
+	cleanO Obj b = Y(want, PLIST_Stricter); CHECK_STR(b ? J(b) : "ERR", json); CHECK_STR(b ? YT(b, NextStep_Strings) : "", want);
+	cleanO Obj any = CodaAny_FromBlock((int)strlen(want), (pointer)want, 0); CHECK_STR(any ? J(any) : "ERR", json); CHECK(PList_lastLoadType() == PLIST_NextStep);
+	cleanO FileMem fm = FileMem_Open(NULL); CHECK(CodaAny_toStream(fm, o, PLIST_ObjectStream | PLIST_NextStep | NextStep_Strings));
+	cleanO Data d = FileMem_ToData(fm); CHECK(d && sizeO(d) == (huge)strlen(want) && !memcmp(d, want, strlen(want)));
+	cleanO Obj z = L("{\"b\":\"1\",\"a\":\"2\"}", 0); CHECK_STR(YT(z, NextStep_Strings | PLIST_SortKeys), "\"a\" = \"2\";\n\"b\" = \"1\";\n");
+	CHECK(!strncmp(YT(z, 0), "// !$*UTF8*$!\n{", 15));
+	static const char *bad[] = {"{\"ok\":\"1\",\"kk\":[]}", "{\"kk\":{}}", "{\"kk\":null}", "{\"kk\":{\"CF$UID\":5}}"};
+	for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) { cleanO Obj x = L(bad[i], 0); CHECK(x && !YW(x, NextStep_Strings)); CHECK(OError() && strstr(OError(), "'kk'")); }
+	static const char *top[] = {"[\"a\"]", "\"a\"", "5"};
+	for (unsigned i = 0; i < sizeof top / sizeof *top; ++i) { cleanO Obj x = L(top[i], PLIST_Json); CHECK(x && !YW(x, NextStep_Strings)); CHECK(OError() && strstr(OError(), "saves a Dictionary")); }
+	}
+
 TEST(layout) {
 	cleanO Obj o = L("{\"b\":[1,{\"x\":[],\"y\":{}},null,-5],\"c\":2.5,\"d\":{\"CF$Data\":\"AQIDBAU=\"},\"e\":{\"CF$UID\":7},\"f\":{\"CF$Date\":\"2001-01-01T00:00:00Z\"},\"g\":true}", 0);
 	CHECK_STR(YT(o, 0), UTF "{\n\tb = (\n\t\t1,\n\t\t{\n\t\t\tx = (\n\t\t\t);\n\t\t\ty = {\n\t\t\t};\n\t\t},\n\t\t{ CF$Null = YES; },\n\t\t\"-5\",\n\t);\n\tc = 2.5;\n\td = <01020304 05>;\n\te = { CF$UID = 7; };\n\tf = \"2001-01-01T00:00:00Z\";\n\tg = YES;\n}\n");
@@ -122,6 +141,22 @@ TEST(depth_limit) {
 	for (int n = 100; n <= 101; ++n) {
 		p = 0; for (k = 0; k < n; ++k) t[p++] = '('; for (k = 0; k < n; ++k) t[p++] = ')'; t[p] = 0;
 		if (n == 100) { cleanO Obj o = Y(t, 0); CHECK(o); cleanO Data d = o ? YW(o, 0) : NULL; CHECK(d); } else CHECK(refused(t, 0, "levels"));
+		}
+	}
+
+/* Windows and old Mac line ends: kept inside quotes, white space elsewhere, one line each in messages */
+TEST(line_ends) {
+	static const struct { const char *in, *want; } v[] = {
+		{"{\r\n\ta = \"x\r\ny\";\r\n}\r\n", "{\"a\":\"x\\r\\ny\"}"}, {"{\ra = 'x\ry';\r}", "{\"a\":\"x\\ry\"}"}, {"\"a\\\r\nb\"", "\"a\\r\\nb\""}, {"\"\r\"", "\"\\r\""},
+		{"// c\r( a, // d\r\n b /* e\r\n */ )", "[\"a\",\"b\"]"}, {"/* c */\r\n\"k\" = \"1\r\n2\";\r\n// d\r\nj;\r\n", "{\"k\":\"1\\r\\n2\",\"j\":\"j\"}"},
+		{"<0f\r\nbd\r77>", "{\"CF$Data\":\"D713\"}"}, {"<[AQ\r\nID]>", "{\"CF$Data\":\"AQID\"}"} };
+	for (unsigned i = 0; i < sizeof v / sizeof *v; ++i) {
+		cleanO Obj o = Y(v[i].in, 0); CHECK_STR(o ? J(o) : "ERR", v[i].want); if (!o) continue;
+		cleanO Obj b = Y(YT(o, 0), PLIST_NoTrailing); CHECK_STR(b ? J(b) : "ERR", v[i].want);
+		}
+	static const char *bad[] = {"{%s a = \"x%sy\";%s b = ];%s}", "// c%s/* d%s */ (%s ])", "(%s <0f%s00>,%s ])", "(\"%s\", \"\\%s\",%s ])", "(<[AQ%sID]>,%s%s ])"}, *ends[] = {"\n", "\r\n", "\r"};
+	for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) for (int k = 0; k < 3; ++k) {
+		char t[200]; snprintf(t, sizeof t, bad[i], ends[k], ends[k], ends[k], ends[k]); CHECK(refused(t, 0, "line 4"));
 		}
 	}
 
@@ -183,8 +218,8 @@ TEST(the_last_character) {
 	}
 
 int main(void) {
-	RUN(table); RUN(strings_come_back_as_strings); RUN(text_is_kept); RUN(layout); RUN(reals); RUN(strict_writer_refuses); RUN(depth_limit);
-	RUN(errors_are_reported); RUN(files); RUN(numbers_do_not_follow_the_locale); RUN(damaged_text);
+	RUN(table); RUN(strings_come_back_as_strings); RUN(text_is_kept); RUN(saves_strings_files); RUN(layout); RUN(reals); RUN(strict_writer_refuses); RUN(depth_limit);
+	RUN(line_ends); RUN(errors_are_reported); RUN(files); RUN(numbers_do_not_follow_the_locale); RUN(damaged_text);
 	RUN(the_last_character);
 	SUMMARY();
 	}

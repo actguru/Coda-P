@@ -6,6 +6,13 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <sys/stat.h>
+#if _WIN32
+	#include <direct.h>
+	#define makeDir(path) _mkdir(path)
+#else
+	#define makeDir(path) mkdir(path, 0700)
+#endif
 
 TEST(base64_encode) {
 	char out[32];
@@ -143,6 +150,25 @@ TEST(save_and_load_files) {
 	Obj x = PList_Load(path, 0); CHECK(!x);                   /* a binary file is not XML */
 	Obj y = CodaP_Load("/nonexistent/dir/file.plist", 0); CHECK(!y);
 	unlink(path);
+	}
+
+TEST(folder_names) {                                            /* a name that starts with ! would load from Coda-C XML as a Keyword */
+	static const char *const dirs[][2] = { { "!coda-test", "\\!coda-test" }, { "coda-test!", "coda-test!" } };
+	for (int i = 0; i < 2; ++i) {
+		char *path = (char *)dirs[i][0];
+		rmdir(path);  CHECK(!file_Folder(path));
+		if (makeDir(path)) { CHECK(!"mkdir"); continue; }
+		cleanO Array list = file_Folder(path);
+		rmdir(path);
+		CHECK(list && Array_count(list) == 0);  if (!list) continue;
+		CHECK_STR(Array_get_name(list), dirs[i][1]);
+		CHECK_STR(file_folder_name(list), path);
+		cleanO Data d = W(list, PLIST_Coda_C);  CHECK(d);  if (!d) continue;
+		cleanO Obj back = PList_FromBlock((int)sizeO(d), d, PLIST_Coda_C);
+		CHECK(back && isa_(back, Array));
+		if (back && isa_(back, Array)) CHECK_STR(file_folder_name((Array)back), path);
+		}
+	cleanO Array none = newO(Array);  CHECK(!file_folder_name(none));
 	}
 
 TEST(top_level_null_every_format) {                           /* regression: XML used to return an internal marker for a top-level null */
@@ -289,7 +315,7 @@ int main(void) {
 	RUN(late_write_failure_is_reported);
 	RUN(array_to_data);
 	RUN(save_and_load_files);
-	RUN(top_level_null_every_format);
+	RUN(folder_names); RUN(top_level_null_every_format);
 	RUN(errors_are_reported);
 	RUN(number_functions);
 	RUN(every_nan_loads_again);

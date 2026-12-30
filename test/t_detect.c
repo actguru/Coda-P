@@ -137,4 +137,49 @@ TEST(own_format_flag) {
 	CHECK(CSource_toStream(fm, o, "f", PLIST_ObjectStream | PLIST_CSource)); CHECK(!CSource_toStream(fm, o, "f", PLIST_ObjectStream | PLIST_Yaml));
 	}
 
-int main(void) { RUN(table); RUN(own_files); RUN(format_flags); RUN(saving); RUN(damaged_text); RUN(own_format_flag); SUMMARY(); }
+/* UTF-16 text with a byte order mark: property lists only.  be: the byte order; the text is ASCII but for ~, a 16-bit unit of its own. */
+static Data wide(const char *text, int be, int unit) {
+	int n = (int)strlen(text); unsigned char *b = malloc(2 * n + 2);
+	for (int i = -1; i < n; ++i) { int u = i < 0 ? 0xFEFF : text[i] == '~' ? unit : text[i]; b[2 * i + 3 - be] = (unsigned char)(u >> 8); b[2 * i + 2 + be] = (unsigned char)u; }
+	Data d = Data_NewBlock(NULL, 2 * n + 2, b); free(b); return d;
+	}
+typedef Obj (*Loader)(int, pointer, uhuge);
+static const char *WJ(const char *text, int unit, uhuge flags, Loader load) {                /* the JSON, the same in both byte orders */
+	static char b[2][300];
+	for (int be = 0; be < 2; ++be) { cleanO Data d = wide(text, be, unit); cleanO Obj o = load((int)sizeO(d), d, flags); snprintf(b[be], sizeof b[be], "%s", o ? J(o) : "ERR"); }
+	return strcmp(b[0], b[1]) ? "(the byte orders differ)" : b[0];
+	}
+TEST(utf16) {
+	const char *s = "/* c */\r\n\"k~\" = \"a\r\nb\";\r\n", *sj = "{\"k\xC3\xA9\":\"a\\r\\nb\"}";
+	CHECK_STR(WJ(s, 0xE9, 0, NextStep_FromBlock), sj); CHECK_STR(WJ(s, 0xE9, PLIST_Stricter, NextStep_FromBlock), sj); CHECK_STR(WJ(s, 0xE9, 0, CodaAny_FromBlock), sj); CHECK_STR(WJ(s, 0xE9, PLIST_NextStep | PLIST_Json, CodaAny_FromBlock), sj);
+	CHECK_STR(WJ("\"~~\"", 0x4E2D, 0, NextStep_FromBlock), "\"\xE4\xB8\xAD\xE4\xB8\xAD\"");
+	static const char *head[] = { "", "<?xml version=\"1.0\"?>", "<?xml version=\"1.0\" encoding=\"UTF-16\"?>", "<?xml version='1.0' encoding='utf-16' standalone='yes'?>", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" };
+	static const Loader xml[] = { PList_FromBlock, CodaP_FromBlock, CodaAny_FromBlock };
+	for (unsigned i = 0; i < sizeof head / sizeof *head; ++i) for (int k = 0; k < 3; ++k) {
+		char t[200]; snprintf(t, sizeof t, "%s<plist><string>~</string></plist>", head[i]);
+		CHECK_STR(WJ(t, 0xE9, PLIST_Stricter, xml[k]), "\"\xC3\xA9\""); CHECK_STR(WJ(t, 0xE9, PLIST_Apple, xml[k]), "\"\xC3\xA9\""); CHECK_STR(WJ(t, 0xE9, PLIST_Json, k ? xml[k] : PList_FromBlock), "ERR");
+		}
+	CHECK_STR(WJ("<?xml version='1.0' encoding='latin1'?><plist><string>~</string></plist>", 0xE9, 0, PList_FromBlock), "ERR");
+	CHECK(refused("<?xml version='1.0' encoding='UTF-16'?><plist><dict/></plist>", 0, "encoding"));         /* it says so, but is not */
+	/* a surrogate pair */
+	unsigned char pair[] = { 0xFF, 0xFE, '"', 0, 0x3D, 0xD8, 0x00, 0xDE, '"', 0, 0, 0 };
+	cleanO Obj p = NextStep_FromBlock(sizeof pair, pair, 0); CHECK(p); CHECK_STR(p ? (char *)p : "", "\xF0\x9F\x98\x80");   /* and a NUL at the end */
+	/* what is not text */
+	CHECK_STR(WJ("\"~\"", 0xD83D, 0, NextStep_FromBlock), "ERR"); CHECK(strstr(OError(), "surrogate")); CHECK_STR(WJ("\"~\"", 0xDE00, 0, CodaAny_FromBlock), "ERR"); CHECK(strstr(OError(), "surrogate"));
+	CHECK_STR(WJ("\"a~\"", 0, 0, NextStep_FromBlock), "ERR"); CHECK(strstr(OError(), "offset 6")); CHECK_STR(WJ("<plist><string>~</string></plist>", 0, 0, CodaP_FromBlock), "ERR");
+	CHECK_STR(WJ("~{}", 0xFEFF, 0, NextStep_FromBlock), "ERR");                                      /* two marks */
+	CHECK(!NextStep_FromBlock((int)sizeof pair - 1, pair, 0)); CHECK(strstr(OError(), "odd")); CHECK(!CodaP_FromBlock(3, "\xFF\xFE<", 0)); CHECK(!CodaAny_FromBlock(2, "\xFF\xFE", 0)); CHECK(!NextStep_FromBlock(2, "\xFE\xFF", 0)); CHECK(!CodaAny_FromBlock(1, "\xFF", 0));
+	CHECK(!NextStep_FromBlock(12, "\xFF\xFE\0\0{\0\0\0}\0\0\0", 0));                                  /* UTF-32 */
+	/* the other formats must be UTF-8 */
+	static const char *no[] = { "[1]", "{\"a\": 1}", "a: b", "a = 1", "", "// c" };
+	for (unsigned i = 0; i < sizeof no / sizeof *no; ++i) { CHECK_STR(WJ(no[i], 0, 0, CodaAny_FromBlock), "ERR"); CHECK(strstr(OError(), "UTF-16")); CHECK_STR(WJ(no[i], 0, 0, CodaP_FromBlock), "ERR"); CHECK(strstr(OError(), "UTF-16")); }
+	static const uhuge one[] = { PLIST_Json, PLIST_Yaml, PLIST_Toml, PLIST_INI };
+	for (int i = 0; i < 4; ++i) CHECK_STR(WJ("a = 1", 0, one[i], CodaAny_FromBlock), "ERR");
+	/* the format is told, and no error is left behind */
+	static const struct { const char *text; uhuge fmt; } fs[] = { { "\"a\" = \"b\";", N }, { "{ a = b; }", N }, { "<plist/>", A }, { "[1]", J_ }, { "a: b", Y }, { "\"~\"", N } };
+	for (unsigned i = 0; i < sizeof fs / sizeof *fs; ++i) { cleanO Data d = wide(fs[i].text, i & 1, 0xD800); OErrorSet(NULL); CHECK(CodaAny_Detect((int)sizeO(d), d) == fs[i].fmt); CHECK(!OError()); }
+	/* no byte is read past the end */
+	for (int cut = 0; cut <= 20; ++cut) { cleanO Data d = wide("{a=\"~\";}", cut & 1, 0xE9); if (cut > (int)sizeO(d)) break; char *b = malloc(cut + !cut); memcpy(b, d, cut); Obj o = CodaAny_FromBlock(cut, b, 0); if (o) freeO(o); free(b); }
+	}
+
+int main(void) { RUN(utf16); RUN(table); RUN(own_files); RUN(format_flags); RUN(saving); RUN(damaged_text); RUN(own_format_flag); SUMMARY(); }

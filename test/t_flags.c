@@ -9,6 +9,8 @@ TEST(layout) {
 	CHECK(PLIST_FORMATS == 0xFFFF);
 	CHECK(PLIST_Coda_C == 1 && PLIST_Apple == 2 && PLIST_Binary == 4 && PLIST_Json == 8);
 	CHECK(PLIST_INI == 1 << 8 && INI_Typed == 1LL << 45 && !(PLIST_FORMATS & INI_Typed));
+	CHECK(YAML_AllDocs == 1LL << 46 && (PLIST_KNOWN & YAML_AllDocs));
+	CHECK(NextStep_Strings == 1LL << 47 && (PLIST_KNOWN & NextStep_Strings));
 	CHECK(PLIST_Stricter == (PLIST_Strict | PLIST_NoTrailing));
 	CHECK(!(PLIST_KNOWN & (BIT63)));
 	CHECK(PList_chunk(PList_chunk_set(300)) == 300);

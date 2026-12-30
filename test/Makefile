@@ -10,12 +10,17 @@ CODAC ?= ../../Coda-C
 ifeq ($(OS),Windows_NT)
 SAN   ?=
 endif
-SAN   ?= -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+SAN   ?= -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(SAN_CLANG)
 CC    ?= cc
+# clang's UBSan "function" check rejects Coda-C's virtual calls (function pointers cast to another
+# type).  gcc does not know the flag, so only clang gets it (this includes Apple's cc).
+ifneq ($(findstring clang,$(shell $(CC) --version 2>/dev/null)),)
+SAN_CLANG = -fno-sanitize=function
+endif
 FUZZ  ?= 20
 CFLAGS += -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter $(SAN) -I.. -I$(CODAC)
 LIBS   = -lm -lpthread
-TESTS  = t_flags t_json t_xml t_bplist t_roundtrip t_limits t_misc t_utf8 t_threads t_yaml t_toml t_nextstep t_csource t_detect t_ini
+TESTS  = t_flags t_json t_xml t_bplist t_roundtrip t_limits t_misc t_utf8 t_threads t_yaml t_toml t_nextstep t_csource t_detect t_ini t_path
 BUILD  = build
 # Quiet by default: one short line per compile.  V=1 shows the full command.
 ifeq ($(V),1)

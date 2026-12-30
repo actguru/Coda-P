@@ -25,6 +25,15 @@ TEST(valid_minimal) {
 	Ob d[] = { OB(0xA1, 0x01), OB(0x10, 0x07) };   CHECK_STR(BJ(d, 2, 0), "[7]");
 	Ob e[] = { OB(0xD1, 0x01, 0x02), OB(0x51, 'k'), OB(0x10, 0x01) };   CHECK_STR(BJ(e, 3, 0), "{\"k\":1}");
 	Ob f[] = { OB(0x00) };            CHECK_STR(BJ(f, 1, 0), "null");        /* top-level null */
+	/* the same key twice: the first value stays, whatever the values are, as in Apple's loader */
+	Ob g[] = { OB(0xD3, 0x01, 0x02, 0x01, 0x03, 0x04, 0x04), OB(0x51, 'a'), OB(0x51, 'b'), OB(0x10, 0x01), OB(0x10, 0x02) };   CHECK_STR(BJ(g, 5, 0), "{\"a\":1,\"b\":2}");
+	Ob h[] = { OB(0xD2, 0x01, 0x02, 0x03, 0x04), OB(0x51, 'a'), OB(0x61, 0, 'a'), OB(0x00), OB(0xA1, 0x02) };                   CHECK_STR(BJ(h, 5, 0), "{\"a\":null}");
+	Ob i[] = { OB(0xD3, 0x01, 0x01, 0x01, 0x02, 0x02, 0x03), OB(0x51, 'a'), OB(0xA1, 0x01), OB(0x00) };                         CHECK_STR(BJ(i, 4, 0), "{\"a\":[\"a\"]}");
+	/* PLIST_Strict refuses it, but not the same key in two dictionaries */
+	{ cleanO Data d = build(g, 5, 0); CHECK(!LB(d, PLIST_Strict)); CHECK(OError() && strstr(OError(), "duplicate key 'a'")); CHECK(!LB(d, PLIST_Binary | PLIST_Stricter)); OErrorSet(NULL); }
+	{ cleanO Data d = build(h, 5, 0); CHECK(!LB(d, PLIST_Strict)); }
+	Ob k[] = { OB(0xD2, 0x01, 0x02, 0x03, 0x03), OB(0x51, 'a'), OB(0x51, 'b'), OB(0xD1, 0x01, 0x04), OB(0x09) };
+	{ cleanO Data d = build(k, 5, 0); cleanO Obj o = LB(d, PLIST_Stricter); CHECK_STR(o ? J(o) : "ERR", "{\"a\":{\"a\":true},\"b\":{\"a\":true}}"); }
 	}
 
 TEST(rejects_bad_structure) {
@@ -140,6 +149,25 @@ TEST(maxcomp_is_fast) {                                          /* 150,000 diff
 	CHECK(same_after_maxcomp(a, 8 + 6 + 4 * N + 9 * N + 4 * (N + 1) + 32));
 	}
 
+TEST(writer_finds_every_object) {                             /* the writer finds objects by address: many of them, some in more than one place */
+	enum { N = 20000 };
+	cleanO Array a = newO(Array);
+	cleanO Dict one = newO(Dict);  Dict_take(one, "n", Huge_Value(7));
+	for (int i = 0; i < N; ++i) {
+		if (i % 4 == 0) Array_addObject(a, one);                 /* the same dictionary each time */
+		else if (i % 4 == 1) Array_addObject(a, NULL);
+		else { char k[16]; snprintf(k, sizeof k, "k%d", i % 100);  Dict d = newO(Dict); Dict_take(d, k, Real_Value(i + 0.5)); Array_takeObject(a, d); }
+		}
+	cleanO Data d = W(a, PLIST_Binary), n = W(a, PLIST_Binary | BINARY_NoComp);
+	CHECK(d && n);  if (!d || !n) return;
+	cleanO Array r = (Array)LB(d, PLIST_Binary), rn = (Array)LB(n, PLIST_Binary);
+	CHECK(r && rn && Array_count(r) == N && Array_count(rn) == N);  if (!r || !rn) return;
+	cleanO Data x = W(a, PLIST_Json), y = W(r, PLIST_Json), z = W(rn, PLIST_Json);
+	CHECK(x && y && z && sizeO(x) == sizeO(y) && sizeO(x) == sizeO(z) && !memcmp(x, y, sizeO(x)) && !memcmp(x, z, sizeO(x)));
+	CHECK(Array_sub(r, 0) == Array_sub(r, 4) && Array_sub(r, 0) == Array_sub(r, N - 4));   /* still one dictionary */
+	Array_addObject(a, a);  CHECK(!W(a, PLIST_Binary));  Array_removeLast(a);               /* fails halfway */
+	}
+
 TEST(date_edges) {
 	/* real 0x33 = date; seconds since 2001 as a double */
 	unsigned char nan[] = { 0x33, 0x7F, 0xF8, 0, 0, 0, 0, 0, 0 };
@@ -148,6 +176,16 @@ TEST(date_edges) {
 	Ob a[] = { { nan, sizeof nan } };   CHECK_STR(BJ(a, 1, 0), "ERR");
 	Ob b[] = { { huge_, sizeof huge_ } }; CHECK_STR(BJ(b, 1, 0), "ERR");
 	Ob c[] = { { ok, sizeof ok } };     CHECK_STR(BJ(c, 1, 0), "{\"CF$Date\":\"2001-01-01T00:00:00Z\"}");
+	/* a fraction is dropped, toward the earlier second on both sides of 2001 */
+	static const struct { double secs; const char *want; } f[] = {
+		{ 0.75, "2001-01-01T00:00:00Z" }, { 0.5, "2001-01-01T00:00:00Z" }, { 1.0, "2001-01-01T00:00:01Z" }, { -0.25, "2000-12-31T23:59:59Z" }, { -1.0, "2000-12-31T23:59:59Z" },
+		{ -63145526400.0, "0000-01-01T00:00:00Z" }, { -63145526400.5, NULL }, { 252423993599.75, "9999-12-31T23:59:59Z" }, { 252423993600.0, NULL } };
+	for (unsigned i = 0; i < sizeof f / sizeof *f; ++i) {
+		unsigned long long bits; memcpy(&bits, &f[i].secs, 8);
+		unsigned char d[9] = { 0x33 }; for (int j = 0; j < 8; ++j) d[1 + j] = (unsigned char)(bits >> (56 - 8 * j));
+		char want[64]; snprintf(want, sizeof want, "{\"CF$Date\":\"%s\"}", f[i].want ? f[i].want : "");
+		Ob o[] = { { d, sizeof d } };   CHECK_STR(BJ(o, 1, 0), f[i].want ? want : "ERR");
+		}
 	}
 
 TEST(shared_container_amplification) {                        /* a tiny file whose DAG expands to billions of nodes must fail fast */
@@ -173,6 +211,7 @@ int main(void) {
 	RUN(binary_options);
 	RUN(maxcomp_shares_equal_values);
 	RUN(maxcomp_is_fast);
+	RUN(writer_finds_every_object);
 	RUN(date_edges);
 	RUN(shared_container_amplification);
 	SUMMARY();

@@ -22,6 +22,12 @@ static const Row rows[] = {
 	{"a=1 ; no comment\nb=#fff\nc=;", 0, "{\"a\":\"1 ; no comment\",\"b\":\"#fff\",\"c\":\";\"}"}, {"a = \" x \"\nb = ' y '", 0, "{\"a\":\" x \",\"b\":\" y \"}"},
 	{"a=\"p\" \"q\"\nb=\"\nc='\"'\nd=\"x'\ne=\"x\" y\nf='it's'", 0, "{\"a\":\"\\\"p\\\" \\\"q\\\"\",\"b\":\"\\\"\",\"c\":\"\\\"\",\"d\":\"\\\"x'\",\"e\":\"\\\"x\\\" y\",\"f\":\"'it's'\"}"},
 	{"a=\xC3\xA9\n\xC3\xA9=1", 0, "{\"a\":\"\xC3\xA9\",\"\xC3\xA9\":\"1\"}"}, {"a:b=1", 0, "{\"a:b\":\"1\"}"},
+	/* values of several lines: indented more than the key.  The results are those of Python's configparser */
+	{"[s]\na = 1\n  b=2\n\tc\nd=3", 0, "{\"s\":{\"a\":\"1\\nb=2\\nc\",\"d\":\"3\"}}"}, {"a =\r\n  x  \r\n\r\n  y\r\n\r\nb=1\r\n", 0, "{\"a\":\"\\nx\\n\\ny\",\"b\":\"1\"}"},
+	{"a=1\n  ; c\n# d\n  b\n\n\n", 0, "{\"a\":\"1\\nb\"}"}, {"a=1\n  [b]\n  c=2\n[d]\ne=3", 0, "{\"a\":\"1\\n[b]\\nc=2\",\"d\":{\"e\":\"3\"}}"}, {"a=1\n   b\n c\n  d", 0, "{\"a\":\"1\\nb\\nc\\nd\"}"},
+	{"[s]\n\ta=1\n\tb=2\n\t c\n d=3\n  e=4\nf=5", 0, "{\"s\":{\"a\":\"1\",\"b\":\"2\\nc\",\"d\":\"3\\ne=4\",\"f\":\"5\"}}"}, {"[s]\n  a=1\n b=2\nc=3", 0, "{\"s\":{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"}}"},
+	{"a = \"x\n  y\"\nb='\n  z'", 0, "{\"a\":\"x\\ny\",\"b\":\"\\nz\"}"}, {"a=1\n 2\nb=\n 5\nc= 5\n\n; c\nd=true\n ", TY, "{\"a\":\"1\\n2\",\"b\":\"\\n5\",\"c\":5,\"d\":true}"},
+	{"a=1\n b\na=2\n c", 0, "{\"a\":\"2\\nc\"}"}, {"a=1\n b\na=2", PLIST_Strict, "ERR"}, {"a=1\n a=2", PLIST_Strict, "{\"a\":\"1\\na=2\"}"}, {"[s]\n  x", 0, "ERR"}, {"a=1\nb", 0, "ERR"}, {"  a", 0, "ERR"}, {"a=1\n b\n[a]", 0, "ERR"}, {"a=1\n \xFF", 0, "ERR"},
 	/* always strings, unless INI_Typed is set */
 	{"a=1\nb=01234\nc=2.50\nd=true\ne=null", 0, "{\"a\":\"1\",\"b\":\"01234\",\"c\":\"2.50\",\"d\":\"true\",\"e\":\"null\"}"},
 	{"a=1\nb=-5\nc=0\nd=2.5\ne=1e3\nf=-1.25E-1\ng=1.50", TY, "{\"a\":1,\"b\":-5,\"c\":0,\"d\":2.5,\"e\":1000,\"f\":-0.125,\"g\":1.5}"},
@@ -59,7 +65,7 @@ TEST(classes) {
 
 TEST(errors_are_reported) {
 	CHECK(refused("a = 1\r\n\r\n; c\r\nport", 0, "INI line 4: no '=' after 'port'")); CHECK(refused("a=1\n[b", 0, "line 2")); CHECK(refused("a=1\n[a]", 0, "'a' is already a key"));
-	CHECK(refused("a=1\nb=\xE9", 0, "line 2: Non-UTF8")); CHECK(refused("a=1\nb=\x02", 0, "line 2: control character 0x02")); CHECK(refused("a=1\na=1", PLIST_Strict, "line 2: Strict"));
+	CHECK(refused("a=1\nb=\xE9", 0, "line 2: Non-UTF8")); CHECK(refused("a=1\nb=\x02", 0, "line 2: control character 0x02")); CHECK(refused("a=1\na=1", PLIST_Strict, "line 2: Strict")); CHECK(refused("a=1\n b\n\nc", 0, "INI line 4: no '=' after 'c'"));
 	cleanO Obj nul = INI_FromBlock(9, "a=1\nb=\0\0" "2", 0); CHECK(!nul && strstr(OError(), "line 2: control character 0x00"));
 	cleanO Obj end = INI_FromBlock(5, "a=1\0\0", 0);         CHECK_STR(end ? J(end) : "ERR", "{\"a\":\"1\"}");
 	cleanO Obj le = INI_FromBlock(8, "\xFF\xFE" "a\0=\0" "1\0", 0); CHECK(!le && strstr(OError(), "UTF-16"));
@@ -105,7 +111,8 @@ TEST(limits) {
 	free(t);
 	int big = (int)Memory_alocO_max() + 100; t = malloc(big); memset(t, 'x', big); t[1] = '=';
 	cleanO Obj v = INI_FromBlock(big, t, 0); CHECK(!v && strstr(OError(), "too large"));                  /* a value, */
-	t[1] = 'x'; t[big - 1] = '='; cleanO Obj k = INI_FromBlock(big, t, 0); CHECK(!k && strstr(OError(), "too large"));   /* a key */
+	t[big / 2] = '\n'; t[big / 2 + 1] = ' '; cleanO Obj j = INI_FromBlock(big, t, 0); CHECK(!j && strstr(OError(), "too large"));   /* two lines, */
+	t[big / 2] = t[big / 2 + 1] = 'x'; t[1] = 'x'; t[big - 1] = '='; cleanO Obj k = INI_FromBlock(big, t, 0); CHECK(!k && strstr(OError(), "too large"));   /* a key */
 	t[1] = '='; t[big - 1] = 'x'; cleanO Obj f = INI_FromBlock(big - 200, t, 0); CHECK(f && cs_length((char *)Dict_sub(f, "x")) == big - 202);
 	free(t);
 	}
@@ -122,14 +129,15 @@ TEST(numbers_do_not_follow_the_locale) {
 TEST(damaged_text) {
 	static const char *seeds[] = {
 		"; c\nname = \"Jane Doe\"\nzip=01234\n[server]\nport = 8080\non = true\npath = C:\\dir\n[server]\nport = -1.5e3\n",
-		"\xEF\xBB\xBF# x\r\n[a.b] ; y\r\nk = 'v'\r\ne =\r\n[ c ]\r\nn = 18446744073709551615\r\n\xC3\xA9 = \xC3\xA9\r\n"};
+		"\xEF\xBB\xBF# x\r\n[a.b] ; y\r\nk = 'v'\r\ne =\r\n[ c ]\r\nn = 18446744073709551615\r\n\xC3\xA9 = \xC3\xA9\r\n",
+		"a =\n  b=1\n\n  c\r\n\n ; x\n\t[d]\ne = 'f\n\n g'\n[h]\n\ti = 1\n\t\tj\n\tk = 2\n\n"};
 	static const char pool[] = " \n\t\r=[];#\"'\\-+0.eE1:";
 	unsigned long long s = 88172645463325252ULL;
 	#define RND() (s ^= s << 13, s ^= s >> 7, s ^= s << 17, (unsigned)(s >> 11))
 	int turns = getenv("FUZZ_TURNS") ? atoi(getenv("FUZZ_TURNS")) : 20000, bad = 0;
 	if (getenv("FUZZ_SEED")) s ^= strtoull(getenv("FUZZ_SEED"), 0, 10) * 0x9E3779B97F4A7C15ULL;
 	for (int t = 0; t < turns; ++t) {
-		const char *seed = seeds[RND() % 2]; int n = (int)strlen(seed); char *m = malloc(n + 8); memcpy(m, seed, n);
+		const char *seed = seeds[RND() % 3]; int n = (int)strlen(seed); char *m = malloc(n + 8); memcpy(m, seed, n);
 		for (int k = 1 + RND() % 5; k--;) { int p = RND() % n;
 			switch (RND() % 5) {
 				case 0: m[p] = (char)RND(); break;

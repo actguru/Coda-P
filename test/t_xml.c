@@ -19,6 +19,10 @@ static const Row rows[] = {
 	{"<dict><key>a</key><string>x</string><key>b</key><true/><key>c</key><false/></dict>", "{\"a\":\"x\",\"b\":true,\"c\":false}"},
 	{"<integer>9223372036854775807</integer>", "9223372036854775807"},
 	{"<integer>0x10</integer>", "16"}, {"<integer> - 5 </integer>", "-5"}, {"<integer>+ 5</integer>", "5"},   /* Apple's loader takes these too */
+	{"<integer>-0x10</integer>", "-16"}, {"<integer> - 0X1f</integer>", "-31"}, {"<integer>+0x10</integer>", "16"}, {"<integer>-0x0</integer>", "0"}, {"<integer>-0x000000000000000000000000000000000000000001</integer>", "-1"},   /* a hexadecimal number may have a sign */
+	{"<integer>-0x7FFFFFFFFFFFFFFF</integer>", "-9223372036854775807"}, {"<integer>-0x8000000000000000</integer>", "-9223372036854775808"}, {"<integer>-0xFFFFFFFFFFFFFFFF</integer>", "-18446744073709551615"},
+	{"<integer>-0x10000000000000000</integer>", "0xFFFFFFFFFFFFFFFF0000000000000000"}, {"<integer>-0x80000000000000000000000000000000</integer>", "ERR"},
+	{"<integer>-0x</integer>", "ERR"}, {"<integer>-0xg</integer>", "ERR"}, {"<integer>--0x1</integer>", "ERR"}, {"<integer>-+0x1</integer>", "ERR"}, {"<integer>0x-1</integer>", "ERR"}, {"<integer>-0x 1</integer>", "ERR"},
 	{"<integer>+ -5</integer>", "ERR"}, {"<integer>- </integer>", "ERR"}, {"<integer>+ </integer>", "ERR"}, {"<integer>- +5</integer>", "ERR"}, {"<integer>-x</integer>", "ERR"},
 	{"<dict><key>CF$Null</key><true/></dict>", "null"}, {"<dict><key>CF$Null</key><false/></dict>", "{\"CF$Null\":false}"},
 	{"<string>a\r\nb</string>", "\"a\\r\\nb\""},           /* line ends stay as they are, as in Apple's loader */
@@ -32,7 +36,11 @@ static const Row rows[] = {
 	{"<date>2001-01-01T00:00:00Z</date>", "{\"CF$Date\":\"2001-01-01T00:00:00Z\"}"},
 	{"<!-- note --><dict/>", "{}"},
 	{"<dict><key>a</key><dict><key>b</key><array/></dict></dict>", "{\"a\":{\"b\":[]}}"},
+	{"<dict><key/><string>x</string></dict>", "{\"\":\"x\"}"}, {"<dict><key></key><string>x</string></dict>", "{\"\":\"x\"}"},   /* an empty key, both ways */
+	{"<dict><key>a</key><true/><key />\n<dict><key/><null/></dict><key>b</key><false/></dict>", "{\"a\":true,\"\":{\"\":null},\"b\":false}"},
+	{"<array>// x\r<true/>\n<false/></array>", "[true,false]"},                       /* a CR alone ends a comment */
 	/* malformed */
+	{"<dict><key/></dict>", "ERR"}, {"<dict><key/><key>a</key><true/></dict>", "ERR"}, {"<dict><key/></key><true/></dict>", "ERR"}, {"<key/>", "ERR"}, {"<array><key/></array>", "ERR"},
 	{"<dict>", "ERR"}, {"<array></dict>", "ERR"}, {"<dict><key>a</key></dict>", "ERR"}, {"<dict><string>x</string></dict>", "ERR"},
 	{"<integer>abc</integer>", "ERR"}, {"<date>nope</date>", "ERR"}, {"<bogus/>", "ERR"}, {"<string>&nosuch;</string>", "ERR"},
 	{"", "ERR"},
@@ -64,6 +72,10 @@ TEST(dialect_follows_root_tag) {
 	CHECK(loads(cl, PLIST_Apple | PLIST_Coda_C));
 	CHECK(loads(P("<dict/>"), PLIST_Apple));
 	CHECK(!loads(P("<dict/>"), PLIST_Coda_C));
+	/* very old Mac files have a SYSTEM doctype */
+	CHECK(loads("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist SYSTEM \"file://localhost/System/Library/DTDs/PropertyList.dtd\">\n<plist version=\"0.9\">\n<dict/>\n</plist>\n", PLIST_Stricter));
+	CHECK(loads("<!DOCTYPE codalist SYSTEM \"x\"><codalist><dict/></codalist>", 0));
+	CHECK(!loads("<!DOCTYPE plist OTHER \"x\"><plist><dict/></plist>", 0)); CHECK(!loads("<!DOCTYPE html SYSTEM \"x\"><plist><dict/></plist>", 0));
 	}
 
 TEST(strict_and_trailing) {
@@ -128,6 +140,27 @@ TEST(keyword_null) {
 		}
 	cleanO Obj s = L("<codalist><keyword>k</keyword><string>&lt;null&gt;</string></codalist>", 0);
 	CHECK(s && isa_(s, Keyword) && isa_(((Keyword)s)->item, Char) && !strcmp((char *)((Keyword)s)->item, "<null>"));
+	}
+
+/* <keyword> before an array or a dictionary is its name, but a word with a ! is a YAML tag and stays a Keyword */
+TEST(keyword_tags) {
+	static const char *yaml = "a: !GetAtt\n  - A\n  - !Ref B\nb: !M\n  k: !L []\n  l: !D {}\nc: !S s\n";
+	cleanO Obj o = Yaml_FromBlock((int)strlen(yaml), (pointer)yaml, 0); CHECK(o); if (!o) return;
+	cleanO Data x = W(o, PLIST_Coda_C); CHECK(x); if (!x) return;
+	cleanO Obj back = CodaP_FromBlock((int)sizeO(x), x, PLIST_Stricter); CHECK(back); if (!back) return;
+	cleanO FileMem fm = FileMem_Open(NULL); CHECK(Yaml_toStream(fm, back, PLIST_ObjectStream)); cleanO Data y = FileMem_ToData(fm);
+	CHECK(y && (size_t)sizeO(y) == strlen(yaml) + 4 && !memcmp((char *)y + 4, yaml, strlen(yaml)));
+	cleanO Data x2 = W(back, PLIST_Coda_C); CHECK(x2 && sizeO(x2) == sizeO(x) && !memcmp(x2, x, sizeO(x)));
+
+	cleanO Obj t = L("<codalist><keyword>!t</keyword><array><true/></array></codalist>", 0);
+	CHECK(t && isa_(t, Keyword) && !strcmp(((Keyword)t)->word, "!t") && isa_(((Keyword)t)->item, Array));
+	cleanO Obj n = L("<codalist><keyword>name</keyword><array><true/></array></codalist>", 0);
+	CHECK(n && isa_(n, Array) && Array_get_name((Array)n) && !strcmp(Array_get_name((Array)n), "name"));
+	cleanO Obj d = L("<codalist><keyword>name</keyword><dict/></codalist>", 0); CHECK(d && isa_(d, Dictionary));
+	cleanO Obj s = L("<codalist><keyword>&lt;set&gt;</keyword><array/></codalist>", 0); CHECK(s && isa_(s, Array) && Array_isaSet((Array)s));
+	/* the array in a Keyword keeps its own name */
+	cleanO Keyword both = Keyword_Value("!t", n); cleanO Data bx = W(both, PLIST_Coda_C); cleanO Obj b = bx ? CodaP_FromBlock((int)sizeO(bx), bx, 0) : NULL;
+	CHECK(b && isa_(b, Keyword) && isa_(((Keyword)b)->item, Array) && !strcmp(Array_get_name((Array)((Keyword)b)->item), "name"));
 	}
 
 /* { "v": s } or { s: "v" } saved in one format and loaded again: 1 = the same, 0 = refused by the writer, -1 = anything else */
@@ -201,6 +234,8 @@ TEST(duplicate_keys) {
 	const char *two = "<dict><key>a</key><integer>1</integer><key>a</key><integer>2</integer></dict>";
 	CHECK_STR(XJ(P(two), 0), "{\"a\":2}"); CHECK_STR(XJ(P(two), PLIST_NoTrailing), "{\"a\":2}");
 	CHECK_STR(XJ(P(two), PLIST_Strict), "ERR"); CHECK_STR(XJ(P(two), PLIST_Stricter), "ERR");
+	const char *empty = "<dict><key/><integer>1</integer><key></key><integer>2</integer></dict>";
+	CHECK_STR(XJ(P(empty), 0), "{\"\":2}"); CHECK_STR(XJ(P(empty), PLIST_Strict), "ERR");
 	CHECK(!loads("<codalist><dict><key>a</key><null/><key>&#97;</key><null/></dict></codalist>", PLIST_Strict));
 	CHECK(loads(P("<array><dict><key>a</key><true/></dict><dict><key>a</key><dict><key>a</key><true/><key>A</key><true/></dict></dict></array>"), PLIST_Stricter));
 	}
@@ -259,6 +294,7 @@ int main(void) {
 	RUN(amp38_in_keys_and_values);
 	RUN(encoding_line_only_in_apple_xml);
 	RUN(keyword_null);
+	RUN(keyword_tags);
 	RUN(hex_integers);
 	RUN(bad_base64);
 	RUN(bad_escape_in_a_long_string);

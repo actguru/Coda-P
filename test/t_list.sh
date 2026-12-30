@@ -161,6 +161,23 @@ show "$TYPED" -typed "$DIR/a.ini"
 show "$TEXT" -typed +typed "$DIR/a.ini"
 show '8080' -typed "+/=$DIR/a.ini:/server/port"
 count=$((count+6))
+# every document of a YAML file
+printf 'a: 1\n---\n- b\n---\n' > "$DIR/docs.yaml"
+show '{
+  "a" : 1
+}' "$DIR/docs.yaml"
+[ "$("$LIST" -alldocs "$DIR/docs.yaml" -ej -w:-)" = '[{"a":1},["b"],null]' ] || fail "-alldocs, saved as JSON"
+[ "$("$LIST" -alldocs "$DIR/docs.yaml" -ey -w:-)" = "$(printf -- '---\na: 1\n---\n- b\n---\nnull')" ] || fail "-alldocs, saved as YAML"
+[ "$("$LIST" -alldocs "$DIR/docs.yaml" +alldocs -ey -w:-)" = "$(printf -- '---\n- a: 1\n- - b\n- null')" ] || fail "+alldocs"
+count=$((count+3))
+# a .strings file
+printf '"OK" = "OK";\n"n" = "5";\n' > "$DIR/want.strings"
+"$LIST" '+/OK=string:OK' +/n=int:5 -ex -strings "-w:$DIR/a.strings" && cmp -s "$DIR/a.strings" "$DIR/want.strings" || fail "-strings"
+[ "$("$LIST" "$DIR/a.strings" -strings -w:-)" = "$(cat "$DIR/want.strings")" ] || fail "-strings, from a .strings file"
+[ "$("$LIST" "$DIR/a.strings" -strings -dx)" = "$(cat "$DIR/want.strings")" ] || fail "-strings -dx"
+[ "$("$LIST" "$DIR/a.strings" -strings +strings -w:- | head -n 1)" = '// !$*UTF8*$!' ] || fail "+strings"
+if "$LIST" '+/a=[1]' -ex -strings -w:- > /dev/null 2>&1; then fail "-strings with an array"; fi
+count=$((count+5))
 [ "$("$LIST" -ini - < "$DIR/a.conf")" = "$TEXT" ] || fail "INI from <stdin>"
 if "$LIST" "$DIR/a.conf" > /dev/null 2>&1; then fail "INI without -ini"; fi
 if "$LIST" +ini "$DIR/a.ini" > /dev/null 2>&1; then fail "INI with +ini"; fi
@@ -168,6 +185,22 @@ if "$LIST" "$DIR/a.ini" -w > "$DIR/out" 2>&1; then fail "INI was saved"; fi
 grep -q 'can only be loaded' "$DIR/out" || fail "message for saving INI: $(cat "$DIR/out")"
 [ "$(cksum < "$DIR/a.ini")" = "$(cksum < "$DIR/a.conf")" ] || fail "a refused save changed the file"
 show '{"zip":"01234","server":{"port":"8080","on":"True"}}' "$DIR/a.ini" -ej -w:-
+
+# Keypaths: in a key \/ is a slash and \\ is a backslash
+show '{
+  "a/b" : 1,
+  "m\\n" : [5, 2, 3],
+  "~1" : 6,
+  "k" : <Keyword "w" : 7>
+}' '+/={"a/b":0,"m\\n":[1,2],"c/d":4}' '+/a\/b=int:1' '+/m\\n/0=int:5' '+/m\\n/+=int:3' '-/c\/d' -/none '+/~1=int:6' +/k=keyword:w:1 +/k/0=int:7
+show '3' '+/={"a/b":[3]}' '+/=:/a\/b/0'
+show '--- null adds no key(/x) to a dictionary, use jsonnull ---
+--- can'"'"'t remove undefined key(/y)? ---
+{}' -v +/x=null -/y
+for arg in +/a/3=true +/a/x=true +/a/1x=true +/a/-1=true +/x/y=true +/a/0/x=true +/b=:/x +/b=:/a/3 -/a/2 -/a/4294967296 '+/a\b=true' '-/a\' -/x/y -/a/0/x; do count=$((count+1))
+	"$LIST" '+/={a:[1,2]}' "$arg" > "$DIR/out" 2>&1 && fail "accepted: $arg"
+	grep -q '^\*\*\* path(/' "$DIR/out" || fail "message for $arg: $(cat "$DIR/out")"
+done
 
 # What JSON can't hold
 show '{
@@ -199,6 +232,14 @@ refused +/a=real:nan
 refused +/k=keyword:w:int:1
 refused +/=keyword:w:int:1
 refused "$DIR/bytes.clist"
+
+# -info prints one JSON dictionary and quits, so what follows it is not used.  -i is not a prefix
+count=$((count+3))
+"$LIST" -info > "$DIR/info.json" || fail "-info: exit status"
+version=$(sed -n 's/^.*#define QVersion[^"]*"\([^"]*\)".*$/\1/p' ../coda-list.c)
+[ "$("$LIST" "+/=$DIR/info.json:/Version" -dj 2>&1)" = "\"$version\"" ] || fail "-info: not JSON with the version $version"
+"$LIST" -info no-such-file > /dev/null 2>&1 || fail "-info: did not quit"
+for arg in -infox -ix; do count=$((count+1)); "$LIST" "$arg" > /dev/null 2>&1 && fail "accepted: $arg"; done
 
 # -l:0 cuts nothing
 same "+/=$(numbers 3000)" -l:0
