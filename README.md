@@ -5,32 +5,59 @@ Coda-C Property List Library
 
 ## ⭐️ The Coda-C Property List Library ⭐️
 
-This library provides a classed system of objects that model the Apple Property List or 'plist'.
-A plist is any one of the supported objects where containers reference
-supported objects, but is most often a Dictionary.
-Plists are easy to create and modify programmatically, and even easier to save and load from disk.
+Load a property list, JSON, YAML, TOML or INI file, and get the same Coda-C objects from each: dictionaries, arrays, strings, numbers, dates and data.
+Change them in plain C, and save them in any format but INI.
+
+```c
+#include <coda-p.h>
+
+int main() {
+	cleanO Obj app=CodaAny_Load("app.yaml",0);                /* finds the format of the file */
+	if (!app) { fprintf(stderr,"%s\n",OError()); return 1; }
+
+	PList_takePath(app,"/servers/0/port",Huge_Value(8080));   /* set a value by its path */
+	Array_take(PList_getPath(app,"/hosts"),Char_Value("new.example.com"));
+
+	if (!CodaP_save("app.plist",app,PLIST_Apple))             /* save it as Apple XML */
+		{ fprintf(stderr,"%s\n",OError()); return 1; }
+	}                                                         /* everything is freed here */
+```
 
 ## 🔵 Features:
 
-* Supports XML serialization in 'plist' or 'codalist' formats
-* Coda-C XML ('codalist') saves and reloads any C string exactly, byte for byte; the other formats hold only UTF-8 text
-* Supports JSON, and allows JSON5 input
-* Supports Binary Property List serialization
-* Supports YAML, TOML and NeXTSTEP (OpenStep) text, as Xcode writes it
-* Reads INI files, with every value a string or with numbers and booleans converted (`INI_Typed`)
-* Writes a property list as C source: a function that makes it
+**Formats**
+
+| Format | Load | Save |
+|---|---|---|
+| Apple property lists, XML and binary | yes | yes |
+| JSON | yes, and JSON5 | yes |
+| YAML, with custom tags and files of several documents | yes | yes |
+| TOML | yes | yes |
+| NeXTSTEP (OpenStep) text, and `.strings` files | yes | yes |
+| Coda-C XML ('codalist'), which keeps any C string byte for byte | yes | yes |
+| INI | yes | no |
+| C source: a function that makes the property list | no | yes |
+
+**Working with the data**
+
+* The objects are ordinary Coda-C objects, retain counted, and work in the rest of your program too
+* Read, set and remove items by a path such as `/servers/0/port`
 * Numbers are read and written the same way in every locale
-* Native C object types.
-* Retain counted objects simplify changes to plists
-* A pure C source and API for increased portability
+* `coda-list`, a command line tool to view, change and convert files of every format
+
+**Strict when you need it**
+
 * One 64-bit flags word selects the formats to allow and narrows the parsing (`PLIST_Strict`, `PLIST_NoTrailing`, ...)
 * Safe for untrusted input: size, depth and node limits, strict UTF-8 (except in Coda-C XML, which takes any byte), and bounds-checked binary plists
-* A test suite with a mutation fuzzer, a [reference manual](docs/REFERENCE.md), and man pages
+* A test suite with a mutation fuzzer, run on macOS, Linux and Windows
+* A [reference manual](docs/REFERENCE.md), and man pages
+
+New in 4.5: paths, YAML custom tags and several documents, saving `.strings` files, and INI values of several lines. See the [changelog](CHANGELOG.md).
 
 ## 🟤 Requirements
 
 * gcc/clang, compiled with `-std=gnu17` (the GNU dialect of C17; the Makefile sets it)
-* Coda-C [Library](https://github.com/actguru/Coda-C), version 4.4 or later
+* Coda-C [Library](https://github.com/actguru/Coda-C), version 4.4 or later. Use 4.5 for files you did not write: it resists keys made to collide
 
 ## 🟢 Building
 
@@ -90,15 +117,17 @@ opt-in functions that need `CODA_C_RAW` defined as 1 before `coda-p.h` is includ
 7. Decimal integers run from -(2^64-1) to 2^64-1.  A larger one is refused, not rounded.  Binary property lists can hold 128-bit integers, and the larger ones are written to text formats in hexadecimal.
 8. Invalid UTF-8 is refused, including overlong forms, surrogates, and values above U+10FFFF.
 
-## 🟠 Release notes YAML, TOML, NeXTSTEP and C source (new in 4.3):
+## 🟠 Release notes YAML, TOML, NeXTSTEP, INI and C source:
 
 1. `CodaAny_Load` finds the format of any file.  `CodaP_Load` still knows only XML, JSON and binary.
 2. The top of a TOML file must be a dictionary.
 3. NeXTSTEP text has only strings, data, arrays and dictionaries: numbers, dates and booleans are saved as text and load as strings.
 4. An escaped NUL, such as "\\0", is refused.  A U+10FFFF is an ordinary character here; only JSON uses it for a NUL.
 5. Comments, and YAML anchors, are not kept.
-6. C source can only be saved, and INI (new in 4.4) only loaded.
+6. C source can only be saved, and INI only loaded.
 7. INI is never detected.  Use `INI_Load`, or `PLIST_INI` with `CodaAny_Load`.
+8. A YAML value with a custom tag, such as `!Ref B`, loads as a `Keyword`.  Apple XML, binary, JSON, TOML and NeXTSTEP can not save one.
+9. Only the first document of a YAML file is loaded, unless `YAML_AllDocs` is set.
 
 See [docs/FORMATS.md](docs/FORMATS.md).
 
@@ -115,7 +144,7 @@ See [docs/LIMITS.md](docs/LIMITS.md) before loading files that you did not write
 
 ### ⭐️ The "coda-list" Property List Utility ⭐️
 
-This program slices and dices plists of various formats.
+This program slices and dices files of every format the library knows.
 Each argument to this program is an instruction for inspecting, loading, saving, or altering plists, etc.
 
 ### 🔵 Features:
@@ -133,4 +162,5 @@ This program is built as a command line tool while making the PList library.
 ### 🟠 Release notes:
 
 1. Single leaf \<data\> plist save as raw data.
-2. Use 'man coda-list' for the online manual.
+2. In a path, write a slash inside a key as `\/` and a backslash as `\\`, and put the path in single quotes: `coda-list app.json '+/a\/b=int:1'`.
+3. Use 'man coda-list' for the online manual.
