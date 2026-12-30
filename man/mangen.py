@@ -160,7 +160,7 @@ def to_mdoc(par):
         if b[0] == "{": mac, arg = ".Fa", b[1:-1]
         elif b[0] == "[": mac, arg = ".Vt", b[1:-1]
         elif b == "NULL": mac, arg = ".Dv", "NULL"
-        elif b[0] == "`": mac, arg = ".Ql", b[1:-1]
+        elif b[0] == "`": mac, arg = ".Ql", b[1:-1].replace("\\", "\\e")
         else: mac, arg = ".Fn", b[:-2]
         out.append("%s %s%s" % (mac, arg, (" " + post) if post else ""))
     flush()
